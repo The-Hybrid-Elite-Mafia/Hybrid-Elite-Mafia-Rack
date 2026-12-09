@@ -27,6 +27,13 @@ compiler sees the plugin.
 
 ## Finding #1 - MonitorSphere screenshot is NOT the current plugin
 
+> **RESOLVED 2026-12-09:** Steven chose Choice 3 (rename the mockup). The
+> screenshot is now filed under its own HEM-original name **HEM EARPRINT**
+> at `docs/mockups/HEM_EARPRINT_concept.jpg`. Full build spec at
+> `docs/HEM_EARPRINT_SPEC.md`. The existing MonitorSphere plugin is
+> untouched. The two are now visibly distinct in the repo so neither
+> Steven nor any future Claude session confuses them.
+
 The screenshot shows a **binaural 7.1 reference monitoring tool** with:
 - Scene A / B / C selector
 - 8 channel level knobs (L, R, C, LFE, Ls, Rs, Lr, Rr) with S/M buttons
