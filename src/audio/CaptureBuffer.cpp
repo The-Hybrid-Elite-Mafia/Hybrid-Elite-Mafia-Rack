@@ -55,6 +55,19 @@ std::int64_t CaptureBuffer::commitToTimeline(hem::Timeline& tl, int trackIdx,
     return pl.lengthSamples;
 }
 
+std::int64_t CaptureBuffer::onTransportEdge(hem::Transport::State now,
+                                            hem::Timeline&        tl,
+                                            int                   trackIdx,
+                                            std::int64_t          startSample) {
+    const bool wasRecording = (lastState_ == hem::Transport::State::Recording);
+    const bool isRecording  = (now        == hem::Transport::State::Recording);
+    lastState_ = now;
+    if (!wasRecording || isRecording) return 0;
+    if (tl.numTracks() == 0) tl.addTrack("REC");
+    if (trackIdx < 0 || trackIdx >= tl.numTracks()) trackIdx = tl.numTracks() - 1;
+    return commitToTimeline(tl, trackIdx, startSample);
+}
+
 void CaptureBuffer::discard() {
     std::lock_guard<std::mutex> g(mu_);
     channels_.clear();

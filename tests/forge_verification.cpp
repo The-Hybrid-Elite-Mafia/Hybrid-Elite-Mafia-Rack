@@ -921,6 +921,27 @@ void gate_CaptureBuffer_RecordAndCommit() {
     check(cap.framesCaptured() == 512, "CaptureBuffer: fresh take");
     cap.discard();
     check(cap.framesCaptured() == 0, "CaptureBuffer: discard clears take");
+
+    // Transport edge: Recording -> Stopped auto-commits the pending take.
+    hem::Timeline tl2(sr);
+    tl2.addTrack("REC2");
+    hem::audio::CaptureBuffer cap2(sr);
+    cap2.setArmed(true);
+    for (int b = 0; b < 2; ++b) cap2.pushInput(block.data(), 512, 2);
+    // Prime previous state as Recording.
+    cap2.onTransportEdge(hem::Transport::State::Recording, tl2, 0, 0);
+    check(cap2.framesCaptured() == 2 * 512,
+          "CaptureBuffer: edge priming leaves take intact");
+    // Transition out of Recording: expect auto-commit.
+    const auto edgeN = cap2.onTransportEdge(hem::Transport::State::Stopped,
+                                            tl2, 0, 2000);
+    check(edgeN == 2 * 512,
+          "CaptureBuffer: edge-commit length",
+          "n=" + std::to_string(edgeN));
+    check(tl2.track(0).clips().size() == 1,
+          "CaptureBuffer: edge-commit placed a clip");
+    check(cap2.framesCaptured() == 0,
+          "CaptureBuffer: edge-commit drains buffer");
 }
 
 void gate_ProjectCommands_Dispatch() {

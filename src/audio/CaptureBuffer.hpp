@@ -1,6 +1,7 @@
 #pragma once
 
 #include "daw/Timeline.hpp"
+#include "daw/Transport.hpp"
 
 #include <atomic>
 #include <cstddef>
@@ -42,11 +43,23 @@ public:
     // Current capture length, in frames, as of this call.
     std::int64_t framesCaptured() const;
 
+    // Transport-edge commit helper. Call once per UI frame; returns the
+    // number of frames that were auto-committed onto `timeline.track(trackIdx)`
+    // when the transport transitions from Recording to any other state.
+    // When there is no transition, nothing happens and 0 is returned.
+    // `trackIdx` is clamped to a valid track; if the timeline has no tracks,
+    // one named "REC" is added.
+    std::int64_t onTransportEdge(hem::Transport::State now,
+                                 hem::Timeline&        timeline,
+                                 int                   trackIdx,
+                                 std::int64_t          startSample);
+
 private:
     int                               sampleRate_;
     std::atomic<bool>                 armed_{false};
     mutable std::mutex                mu_;
     std::vector<std::vector<float>>   channels_;   // [ch][frame], ch count fixed at first push
+    hem::Transport::State             lastState_ = hem::Transport::State::Stopped;
 };
 
 } // namespace hem::audio
