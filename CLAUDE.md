@@ -78,8 +78,31 @@ and show PASS:
 - Never push to `main` without Steven's explicit "go".
 - Never force-push a shared branch.
 
-## 7. Reusable skill
+## 7. Anti-duplicate rule (MANDATORY for every scout)
+
+Before any plugin is scouted, listed or built:
+
+1. Run `python tools/hem_inventory.py` to regenerate
+   `docs/hem_plugin_inventory.json` from the current 131-plugin rack.
+2. Every candidate plugin is tagged with its function (e.g.
+   `COMP_FET`, `REVERB_ALGO`, `VOCAL_STRIP`) and cross-checked against
+   `by_tag[tag]` in the inventory.
+3. **A candidate whose function tag is already covered is NOT shown to
+   Steven in the primary shortlist.** It is moved to a separate
+   "ALREADY COVERED" section that names the exact HEM plugin(s) that
+   cover it, so Steven never sees the same tool twice.
+4. Only candidates whose function tag has **zero** matches, or whose
+   nuance differs materially (and the nuance is spelled out), may
+   appear in the "NEW GAP" shortlist.
+5. The duplicate-vs-gap record lives in `docs/HEM_DUPLICATE_AUDIT.md`
+   and is appended on every scout.
+
+Violation of this rule (showing Steven a plugin he already has)
+constitutes a failed scout and must be redone.
+
+## 8. Reusable skill
 
 Use `/hem-scout` to add new plugins. The skill is at
-`.claude/skills/hem-scout/SKILL.md` and handles scouting, wiring, UI style
-assignment (A/B/C/D), manual auto-update and verification in one shot.
+`.claude/skills/hem-scout/SKILL.md` and handles the anti-duplicate check
+(Phase 0), scouting (Phase 1), wiring, UI style assignment (A/B/C/D),
+manual auto-update and verification in one shot.

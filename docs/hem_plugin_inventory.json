@@ -1,0 +1,1167 @@
+{
+  "plugins": [
+    {
+      "plugin": "Detective",
+      "description": "THE DETECTIVE \u2014 names the song's key, two alternatives and its tuning (see Streets.hpp). Every 8192 samples the spectrum (55 Hz .. 2 kHz) is folded onto the 12 pitch classes and added up; the total is compared with the 24 major and minor key profiles (Krumhansl-Kessler): the best match is the key, the next two are the alternatives. The spectrum's peaks also say where the song's notes sit against A",
+      "tags": [
+        "ANALYZER_METER"
+      ],
+      "param_count": 5
+    },
+    {
+      "plugin": "LiveWire",
+      "description": "LIVE WIRE \u2014 signal generator (see Streets.hpp). ON fades the input out and the signal in (and back). PINK is white noise through Paul Kellet's filter; both noises are kept to 20 Hz .. 21 kHz and scaled to the RMS of a sine at the same GAIN.",
+      "tags": [
+        "ANALYZER_METER"
+      ],
+      "param_count": 7
+    },
+    {
+      "plugin": "MonitorSphere",
+      "description": "42 MONITORSPHERE \u2014 hear how a mix will translate, on headphones or one pair of monitors. MODE: BYPASS, NEARFIELD (small studio monitors), CLUB (big subs, a hard top), CAR (cabin boom and a dip in the low mids), PHONE (a tiny mono speaker), MONO (the mix folded to one channel). CROSSFEED lets each ear hear a little of the other side, late and darker, the way speakers reach both ears (headphone fati",
+      "tags": [
+        "ANALYZER_METER",
+        "MONITORING"
+      ],
+      "param_count": 5
+    },
+    {
+      "plugin": "Snitch",
+      "description": "THE SNITCH \u2014 tuner (see Streets.hpp). The pitch comes from a YIN detector. MODE says which notes count (a preset of the twelve, or MY NOTES: the twelve switches); the tuner picks the counting note nearest the sound, in any octave, and shows how far off it is. The sound passes untouched.",
+      "tags": [
+        "ANALYZER_METER",
+        "TUNER"
+      ],
+      "param_count": 1
+    },
+    {
+      "plugin": "Stakeout",
+      "description": "STAKEOUT \u2014 analyzer: frequency bands, stereo position, meters (see Analyzer.hpp). The sound passes untouched. Every 4096 samples a 16384-point Hann FFT of each side is summed into the bands. A sine's level is read from the energy in its band (Parseval), so a full-scale sine reads 0 dB whatever band it falls in. The stereo position of a band comes from the left and right energies (where it sits) an",
+      "tags": [
+        "ANALYZER_METER"
+      ],
+      "param_count": 13
+    },
+    {
+      "plugin": "Witness",
+      "description": "THE WITNESS \u2014 VU meters with clip lights (see Streets.hpp). The sound passes untouched. The needle follows the rectified average (a VU's 300 ms rise: a time constant of about 65 ms), read against a sine's peak so a sine HEADROOM dB under full scale reads 0 VU. Every 64 samples the needles' values go into a one-second history; DISPLAY DELAY shows them from that far back.",
+      "tags": [
+        "ANALYZER_METER"
+      ],
+      "param_count": 3
+    },
+    {
+      "plugin": "Chairman",
+      "description": "THE CHAIRMAN \u2014 British-console channel: preamp, three-band EQ with a low cut, analog noise (see ToneShop.hpp). In order: INPUT and PHASE, the preamp stage (4x oversampled; how hard it is driven comes from SOURCE and PREAMP, the level is made up, so it only adds colour), the EQ (eqkit::IirBands: switching a band or the whole EQ crossfades), OUTPUT and TRIM, then the analog hum and hiss (ANALOG, NOI",
+      "tags": [
+        "CHANNEL_STRIP",
+        "EQ_PARAMETRIC",
+        "EQ_CONSOLE",
+        "SATURATION_TUBE",
+        "UTILITY"
+      ],
+      "param_count": 18
+    },
+    {
+      "plugin": "ChannelMatrix",
+      "description": "29 CHANNELMATRIX \u2014 a modular channel strip whose modules can be put in any order: PRE        saturation (ODD / EVEN / DENSE / EXTREME), HP and LP (6 / 12 / 18 / 24 dB/oct with resonance), LOW BUMP (+2 / +4 dB just above the HP corner) EQ         LOW (shelf / bell), LOW-MID and HIGH-MID (WIDE / NARROW / PARAM Q), HIGH (shelf / bell) DUAL DYN   two dynamic bands (COMP / EXPAND / LIMIT around their o",
+      "tags": [
+        "CHANNEL_STRIP",
+        "EQ_GRAPHIC",
+        "UTILITY"
+      ],
+      "param_count": 80
+    },
+    {
+      "plugin": "ConsoleCore",
+      "description": "28 CONSOLECORE \u2014 a large-format console channel: INPUT (line and mic gain, analog THD, -20 dB pad, polarity, 18 dB/oct HP and 12 dB/oct LP, FILTER SPLIT), DYNAMICS (compressor with threshold / ratio / release / fast attack, gate or expander with threshold / range / release / fast attack, POST EQ, external sidechain), a FOUR-BAND EQ (LF and HF shelf or bell, LMF and HMF with Q, two curve characters",
+      "tags": [
+        "CHANNEL_STRIP",
+        "EQ_PARAMETRIC"
+      ],
+      "param_count": 46
+    },
+    {
+      "plugin": "EmberStrip",
+      "description": "31 EMBERSTRIP \u2014 a warm tube channel: INPUT (polarity, HP OFF / 60 / 110 Hz, SENSITIVITY into the tube, DRIVE), TONE (switchable bass shelf, sweepable mid, switchable high shelf), DYNAMICS (one-knob EXPAND with GATE / EXPAND, one-knob COMPRESS that sets threshold and make-up together, AGGRESSIVE for a harder, grittier squeeze), OUTPUT (fader, VU with CALIBRATION, clip). Signal path: INPUT > EQ > DY",
+      "tags": [
+        "CHANNEL_STRIP",
+        "SATURATION_TUBE"
+      ],
+      "param_count": 18
+    },
+    {
+      "plugin": "InsideMan",
+      "description": "INSIDE MAN \u2014 channel strip: gate / expander, compressor, four-band EQ, rotate, clip guard (see ToneShop.hpp). Signal: PHASE, then the EQ and the dynamics in the ORDER chosen (the gate before the compressor), then OUTPUT, ROTATE and the clip guard. Each dynamics section listens through its own key filter when that is on; its SOURCE is the signal arriving at the dynamics (MAIN) or the input before t",
+      "tags": [
+        "CHANNEL_STRIP",
+        "EQ_PARAMETRIC"
+      ],
+      "param_count": 16
+    },
+    {
+      "plugin": "Strapped",
+      "description": "STRAPPED \u2014 guitar mix desk: mode voicing, re-amp, six coloured faders (see Hideout.hpp). Order: SENSITIVITY, the MODE's voicing EQ, RE-AMP (oversampled amp curve, crossfaded so the latency never changes), COMPRESS, BASS and TREBLE, then the PITCH spread, DELAY and REVERB added in, BALANCE, OUTPUT.",
+      "tags": [
+        "CHANNEL_STRIP",
+        "REVERB_ALGO"
+      ],
+      "param_count": 6
+    },
+    {
+      "plugin": "TheDon",
+      "description": "THE DON \u2014 old-school broadcast bus compressor, feedback detector (see Arsenal.hpp).",
+      "tags": [
+        "COMP_BUS_MASTER"
+      ],
+      "param_count": 7
+    },
+    {
+      "plugin": "Hitman",
+      "description": "HEM HITMAN \u2014 dual FET peak compressor (see Hitman.hpp).",
+      "tags": [
+        "COMP_FET"
+      ],
+      "param_count": 23
+    },
+    {
+      "plugin": "QuickDraw",
+      "description": "QUICK DRAW \u2014 the fast transistor (FET) limiting amplifier (see Arsenal.hpp). INPUT drives the signal into the FET stage (more input = more limiting; -30 on the dial = unity into it), whose threshold sits at -24 dBFS; OUTPUT sets the level out (-18 on the dial = unity). ATTACK and RELEASE are 1..7 dials where 7 is the fastest (attack 0.8 ms .. 20 us, release 1.1 s .. 50 ms). RATIO 4 / 8 / 12 / 20 :",
+      "tags": [
+        "COMP_FET",
+        "UTILITY"
+      ],
+      "param_count": 12
+    },
+    {
+      "plugin": "StrikeClamp",
+      "description": "20 STRIKECLAMP \u2014 fast character compression (FET style): INPUT drives the signal into a fixed threshold, ATTACK 1..7 and RELEASE 1..7 where 7 is the fastest (about 800 us -> 20 us attack, 1.1 s -> 50 ms release), RATIO 4 / 8 / 12 / 20 / MAX (all buttons: a near-limiting ratio with a harder knee and extra grit). MODEL A is the cleaner circuit, MODEL B the grittier one (more harmonics as it works). ",
+      "tags": [
+        "COMP_FET",
+        "UTILITY"
+      ],
+      "param_count": 14
+    },
+    {
+      "plugin": "BandCouncil",
+      "description": "22 BANDCOUNCIL \u2014 six-band dynamics: four bands split by LOW / MID / HIGH crossovers (2..5), plus two floating bands (FREE 1, FREE 6) placed anywhere with FREQ and Q. Each band: THRESHOLD, GAIN (static), RANGE (minus = compress down by up to RANGE, plus = expand / lift by up to RANGE, one dB per two dB over threshold), ATTACK, RELEASE, BYPASS, SOLO, LISTEN (hear what the band's detector hears), SC ",
+      "tags": [
+        "COMP_MULTIBAND"
+      ],
+      "param_count": 14
+    },
+    {
+      "plugin": "Territory",
+      "description": "TERRITORY (4 bands, minimum-phase split) and STRAIGHT EDGE (5 bands, linear phase) \u2014 multiband dynamics (see Arsenal.hpp; the engine is MultiDyn.hpp).",
+      "tags": [
+        "COMP_MULTIBAND",
+        "UTILITY"
+      ],
+      "param_count": 13
+    },
+    {
+      "plugin": "OpticalComp",
+      "description": "45 OPTICAL COMPRESSOR \u2014 the smooth light-cell sound with full control: THRESHOLD, RATIO (1.5:1 .. 12:1), ATTACK, RELEASE, KNEE (SOFT / MED / HARD), MAKEUP, MIX. The cell does not let go in a straight line: it recovers part of the way at the RELEASE time, then the rest slowly, and the slow part gets slower the longer it has been held down. MODE sets how slow and sticky the cell is: CLEAN (light), S",
+      "tags": [
+        "COMP_OPTO"
+      ],
+      "param_count": 10
+    },
+    {
+      "plugin": "ImpactGuide",
+      "description": "23 IMPACTGUIDE \u2014 spectral compressor: the signal is split into about a thousand frequency slices and each slice is turned down only when it pokes over the THRESHOLD, so loud peaks in one band are tamed without ducking the rest of the mix. FOCUS BAND (BELL / LOW SHELF / HIGH SHELF) tells the detector where to listen harder (+ gain = compress that area more, - gain = protect it). TILT leans the resu",
+      "tags": [
+        "COMP_SPECTRAL"
+      ],
+      "param_count": 12
+    },
+    {
+      "plugin": "SlowBurn",
+      "description": "SLOW BURN and LONE WOLF \u2014 variable-mu tube limiters (see Arsenal.hpp).",
+      "tags": [
+        "COMP_VARIMU"
+      ],
+      "param_count": 7
+    },
+    {
+      "plugin": "MixBond",
+      "description": "32 MIXBOND \u2014 stereo mix-bus glue: a linked VCA compressor with stepped ATTACK (0.1 .. 30 ms), RELEASE (0.1 .. 1.2 s or AUTO, which lengthens the longer the bus has been squeezed) and RATIO (2 / 4 / 10), THRESHOLD and MAKEUP, a sidechain high-pass (OFF or 21..500 Hz) so the low end does not pump the mix, an external key, parallel MIX, OUTPUT TRIM, ANALOG colour and an AUTOFADE (FADE ON fades the ou",
+      "tags": [
+        "COMP_VCA",
+        "COMP_BUS_MASTER",
+        "UTILITY"
+      ],
+      "param_count": 15
+    },
+    {
+      "plugin": "MoreDynamics",
+      "description": "Wave 7 dynamics: VCA COMP, PUNCH COMP, FOCUS BUS, DIODE BUS, GATE, MULTIBAND (see MoreDynamics.hpp).",
+      "tags": [
+        "COMP_VCA",
+        "COMP_MULTIBAND"
+      ],
+      "param_count": 13
+    },
+    {
+      "plugin": "OldMoney",
+      "description": "OLD MONEY \u2014 the smooth all-purpose compressor (see Arsenal.hpp). THRESHOLD, RATIO 0.5..50 (under 1 = the loud parts get louder: upward expansion), ATTACK, RELEASE (AUTO: the release follows the music \u2014 quick after short peaks, slower when it works hard; MANUAL: exactly RELEASE), BEHAVIOR SNAP BACK (lets go faster as it nears no reduction: more level) or EASE OUT (lets go slower near the end: smoot",
+      "tags": [
+        "COMP_VCA",
+        "UTILITY"
+      ],
+      "param_count": 10
+    },
+    {
+      "plugin": "VcaComp",
+      "description": "52 VCA COMPRESSOR \u2014 the clean, accurate everyday compressor: smooth THRESHOLD, RATIO (1:1 .. 20:1), ATTACK (0.1 .. 30 ms), RELEASE (10 .. 500 ms) and KNEE (HARD .. SOFT, 0 .. 12 dB wide) with no steps, MAKEUP, MIX. MODE: CLEAN (peak-sensing, exact), PUNCH (lets the first moment of each hit through, then recovers quicker), VINTAGE (averaging detector and a faint odd-harmonic edge under heavy squeez",
+      "tags": [
+        "COMP_VCA"
+      ],
+      "param_count": 10
+    },
+    {
+      "plugin": "SixShooter",
+      "description": "SIX SHOOTER \u2014 six-tap delay with per-tap EQ, a modulator and a filtered feedback path (see Hideout.hpp). One delay line per side (7 s). Each tap reads it at its own time (snapped to the GRID when SNAP is on, swung by the MODULATOR), goes through its EQ, GAIN and ROTATE, and the taps are added to the DIRECT sound. FEEDBACK NORMAL sends the taps' sum back into the line; FEEDBACK TAP reads its own ti",
+      "tags": [
+        "DELAY_DIGITAL"
+      ],
+      "param_count": 23
+    },
+    {
+      "plugin": "StereoDelay",
+      "description": "48 STEREO DELAY \u2014 a clean, precise stereo delay. TIME L / TIME R: with SYNC on, note values from 1/64 to 4 bars (straight, dotted, triplet) at the host tempo (TEMPO SOURCE SYNC) or a set BPM; with SYNC off, 1..4000 ms. FEEDBACK L / R up to 100 % (capped: the repeats never build up). DELAY MODE: NORMAL (both sides on TIME L / FEEDBACK L), PING PONG (the echoes bounce L -> R -> L), DUAL (each side i",
+      "tags": [
+        "DELAY_DIGITAL"
+      ],
+      "param_count": 19
+    },
+    {
+      "plugin": "DeEsser",
+      "description": "43 DE-ESSER \u2014 turns down harsh S and T sounds only while they happen. The detector listens through a band-pass centred on FREQ (2..12 kHz); when that band goes over THRESH the gain comes down, by at most RANGE. MODE: SPLIT-BAND (only the sibilant top, from about FREQ up, is turned down) or WIDEBAND (the whole signal ducks). LISTEN plays what the detector hears. ATTACK and RELEASE set the timing. D",
+      "tags": [
+        "DE_ESSER"
+      ],
+      "param_count": 8
+    },
+    {
+      "plugin": "DeEssers",
+      "description": "SILENCER, TIGHT LIPS and OMERTA \u2014 de-essers (see Arsenal.hpp). SILENCER and TIGHT LIPS listen through a filter at FREQ (HIGH-PASS, or BAND-PASS around it, 24 dB / oct); over THRESHOLD the esses come down (3 dB for every 4 over; TIGHT LIPS never more than RANGE). SPLIT turns down only what's above FREQ (the input minus its low-passed part, so the rest is untouched); WIDE turns the whole sound down ",
+      "tags": [
+        "DE_ESSER"
+      ],
+      "param_count": 11
+    },
+    {
+      "plugin": "Tools",
+      "description": "DE-ESSER, STEREO WIDTH, CLIPPER, EXCITER, TRANSIENT (see Tools.hpp).",
+      "tags": [
+        "DE_ESSER",
+        "UTILITY"
+      ],
+      "param_count": 18
+    },
+    {
+      "plugin": "AirEmber",
+      "description": "39 AIREMBER \u2014 sparkle and clarity: an AIR shelf (AIR_GAIN 0..12 dB from AIR_FREQ 8..20 kHz) plus an EMBER exciter that grows gentle even harmonics out of the upper band (EMBER_DRIVE). SOFTNESS rolls the added top off above 16 kHz so it never turns harsh. Both are added alongside the untouched signal, so MIX blends the added part and nothing else moves. Different from IMPACTCROWN (35: a whole loudn",
+      "tags": [
+        "DRUM_TOOL",
+        "UTILITY"
+      ],
+      "param_count": 7
+    },
+    {
+      "plugin": "Kingpin",
+      "description": "KINGPIN \u2014 drum channel: one set of controls whose behaviour follows TYPE (see ToneShop.hpp). In order: the gate (KICK only), the compressor (SENS sets how hard it is hit, COMPRESS how much it squeezes; speed from TYPE; half of what it takes at full scale is made up), BASS and TREBLE shelves (eqkit::IirBands, eased), the FX ambience mixed in (a small comb-and-all-pass room per TYPE), OUTPUT, then t",
+      "tags": [
+        "DRUM_TOOL"
+      ],
+      "param_count": 9
+    },
+    {
+      "plugin": "BusFoundry",
+      "description": "21 BUSFOUNDRY \u2014 flexible bus dynamics (stepped VCA style): THRESHOLD, stepped ATTACK / RATIO / RELEASE (or a VARIABLE release), KNEE, DETECTOR WEIGHT (how much the lows are ignored by the detector: NORMAL flat, MEDIUM, STRONG), TOPOLOGY (FEEDFORWARD reads the input, FEEDBACK reads its own output \u2014 softer, more \"glue\"), STEREO LINK (IND .. 100 %) with a LINK FILTER on the shared part, ANALOG colour",
+      "tags": [
+        "EQ_CONSOLE",
+        "COMP_VCA"
+      ],
+      "param_count": 18
+    },
+    {
+      "plugin": "ConsoleEqs",
+      "description": "FOUNDRY, BOARDROOM (British console channel EQs) and MIDTOWN (tube midrange EQ): see Comeback.hpp. One engine runs all three. In order: polarity, the colour stage (4x oversampled beside a clean path of the same delay, so the latency never changes), the cuts (18 dB / oct = a first-order section and a second-order one with Q 1), the bands (eqkit::IirBands: every move glides, switching a band crossfa",
+      "tags": [
+        "EQ_CONSOLE"
+      ],
+      "param_count": 27
+    },
+    {
+      "plugin": "BandMotion",
+      "description": "16 BANDMOTION \u2014 the precise dynamic EQ: six floating bands placed anywhere (they may overlap) plus HP / LP, each band in STEREO, MID or SIDE, triggered by its own band (SPLIT) or the full signal (WIDE), from the input (INTERNAL) or a sidechain (EXTERNAL); per-band and filter SOLO. RANGE moves the band once its level passes THRESHOLD: one dB per dB over (a 2:1 move), up to RANGE; RANGE's sign picks",
+      "tags": [
+        "EQ_DYNAMIC"
+      ],
+      "param_count": 4
+    },
+    {
+      "plugin": "DoubleCross",
+      "description": "DOUBLE CROSS \u2014 mono to stereo by frequency-swept panning that always folds back to mono (see ToneShop.hpp). The middle is cut into 2048-sample frames (every 512 samples, square-root Hann windows on both sides), each frequency is weighted by how far it leans (panAt: a real, zero-phase gain), and the frames are added back. That gives D; then left = M + D + S and right = M - D - S, with M and S delay",
+      "tags": [
+        "EQ_MS_FIELD",
+        "STEREO_IMAGER",
+        "PANNING_DISTANCE"
+      ],
+      "param_count": 17
+    },
+    {
+      "plugin": "Middleman",
+      "description": "THE MIDDLEMAN \u2014 centre and sides faders; lows, highs and hits steered between them (see ToneShop.hpp).",
+      "tags": [
+        "EQ_MS_FIELD"
+      ],
+      "param_count": 6
+    },
+    {
+      "plugin": "Sipa",
+      "description": "10 S.I.P.A. \u2014 Stereo Image & Phase Architect: widen, narrow, rotate phase, fix polarity, make the lows mono, add air / harmonics / depth to the sides, check mono. The only stereo-only tool: it never changes the middle's tone (only the sides' filters, air and harmonics act, and only on the sides). Dead flat on load: width 100 %, preset NORMAL, every amount 0, phase 0\u00b0, no inverts / swap, mono bass ",
+      "tags": [
+        "EQ_MS_FIELD",
+        "STEREO_IMAGER",
+        "UTILITY"
+      ],
+      "param_count": 21
+    },
+    {
+      "plugin": "DynamicEq8",
+      "description": "01 DYNAMIC EQ 8 \u2014 eight-band EQ where any band can move by itself when its range of the spectrum gets too loud (Down) or too quiet (Up). Simple sibling of BANDMOTION (16): fixed eight slots, one Up/Down mode per band, no sidechain, no mid/side. Dead flat on load: every gain 0 dB, every band's dynamics off, output 0 dB.",
+      "tags": [
+        "EQ_PARAMETRIC",
+        "EQ_DYNAMIC",
+        "EQ_MS_FIELD"
+      ],
+      "param_count": 3
+    },
+    {
+      "plugin": "GraphicForge",
+      "description": "17 GRAPHICFORGE \u2014 ten-band graphic EQ, 31 Hz .. 16 kHz, +-12 dB per fader, with proportional Q: a band gets narrower the harder it is pushed (no Q knob, by design). ANALOG adds a gentle transformer-style stage (soft saturation, a touch of low-end weight and top roll-off) that stays in when EQ is switched OUT \u2014 like the hardware it follows. Different from PARAMETRIC EQ (46, clean, true Q), CONSOLEC",
+      "tags": [
+        "EQ_PARAMETRIC",
+        "EQ_GRAPHIC",
+        "SATURATION_COLOR"
+      ],
+      "param_count": 14
+    },
+    {
+      "plugin": "IirEqs",
+      "description": "TEN TOES, FOUR CORNERS, SMOOTH TALKER \u2014 minimum-phase band EQs with a left and a right set (see ToneShop.hpp). One engine for all three: per side, input gain and phase (where the plate has them), the bands (eqkit::IirBands: eased settings, shape changes crossfaded), then the side's output gain and TRIM. LINK: the right side runs the left set. The drawn curves are the biquads the audio runs.",
+      "tags": [
+        "EQ_PARAMETRIC",
+        "REVERB_PLATE",
+        "MODULATION_PHASE",
+        "UTILITY"
+      ],
+      "param_count": 12
+    },
+    {
+      "plugin": "ParametricEq",
+      "description": "46 PARAMETRIC EQ \u2014 a clean, precise, colourless EQ: five bands (LOW 20..250 Hz, LOW MID 80..500 Hz, MID 250 Hz..2.5 kHz, HIGH MID 1..8 kHz, HIGH 4..20 kHz), each with POWER, FILTER TYPE (BELL / LOW SHELF / HIGH SHELF / NOTCH), FREQ, GAIN (+-18 dB) and Q (0.3..10); an HPF (20 Hz..1 kHz) and an LPF (1..20 kHz), each with POWER and SLOPE 12 / 24 / 48 dB/oct (Butterworth); GLOBAL GAIN. EQ MODE: STEREO",
+      "tags": [
+        "EQ_PARAMETRIC"
+      ],
+      "param_count": 4
+    },
+    {
+      "plugin": "SilkContour",
+      "description": "18 SILKCONTOUR \u2014 broadband and midrange passive-style tone (two modules in series). BROADBAND: LOW BOOST and LOW ATTEN on one LOW FREQ (set both and the curve lifts the very bottom while dipping just above it, instead of cancelling), HIGH BOOST with BANDWIDTH, HIGH ATTEN on its own ATTEN FREQ. MIDRANGE: LOW-MID BOOST, MID DIP, HIGH-MID BOOST on stepped frequencies. Amounts run 0 .. 10 like the har",
+      "tags": [
+        "EQ_PARAMETRIC",
+        "EQ_CONSOLE",
+        "UTILITY"
+      ],
+      "param_count": 24
+    },
+    {
+      "plugin": "SweetSixteen",
+      "description": "SWEET SIXTEEN \u2014 sixteen-band maximizer with six EQ / priority bands (see Maximizers.hpp). The sound runs through the six-band EQ (GAIN; ordinary filters, no added delay), is split into sixteen bands (linear phase, crossovers fixed from 45 Hz to 14 kHz; SEPARATION picks how sharp: LOW 1023, MEDIUM 2047, HIGH 4095 taps \u2014 all three are built in prepare and switched with a one-block crossfade), limite",
+      "tags": [
+        "EQ_PARAMETRIC",
+        "LIMITER_MASTER"
+      ],
+      "param_count": 8
+    },
+    {
+      "plugin": "BottomFeeder",
+      "description": "BOTTOM FEEDER \u2014 bass amp, DI and cabinet (see Garage.hpp). INPUT splits in two. The DI side: DI TONE (0 = untouched; up from there a growl lift and a softer top), DI LEVEL, DI FLIP. The amp side: the drive pedal (DRIVE TYPE with its TONE, GAIN and MIX), the AMP's preamp (GAIN), VOICE (a mid lift, narrow to wide), the EQ (BASS / MID / HI MID / HIGH), the cabinet (CAB TONE mixes a darker and a brigh",
+      "tags": [
+        "GUITAR_AMP"
+      ],
+      "param_count": 21
+    },
+    {
+      "plugin": "HotWire",
+      "description": "HOT WIRE \u2014 guitar amp head with cabinet pairs (see Garage.hpp). In order: INPUT, the GATE, the AMP's voicing and FOCUS, the preamp (CHANNEL picks one, two or three clipping stages; GAIN how hard), the tone stack (BASS / MIDDLE / TREBLE), VOLUME, the power amp's DEPTH and PRESENCE, the CABINET pair (CAB TONE mixes the darker and the brighter one; CAB OFF skips it), ROOM, OUTPUT, the limiter.",
+      "tags": [
+        "GUITAR_AMP"
+      ],
+      "param_count": 19
+    },
+    {
+      "plugin": "Torch",
+      "description": "TORCH \u2014 guitar amp with two cabinet paths (see Streets.hpp). In order: INPUT; the amp (its voicing, the preamp and power stages 4x oversampled with DRIVE setting the gain, the tone stack BASS / MID / TREBLE and PRESENCE, MASTER), or nothing when AMP is off; then the two cabinet paths A and B (each a cabinet and its mic, its VOLUME and PAN; B can be flipped), added together, OUTPUT. ROUTING STEREO ",
+      "tags": [
+        "GUITAR_AMP"
+      ],
+      "param_count": 15
+    },
+    {
+      "plugin": "Consigliere",
+      "description": "CONSIGLIERE and STONE COLD \u2014 light-cell levelers (see Arsenal.hpp).",
+      "tags": [
+        "LEVELER_RIDER",
+        "COMP_OPTO"
+      ],
+      "param_count": 2
+    },
+    {
+      "plugin": "FullHouse",
+      "description": "FULL HOUSE \u2014 loudness without squash: leveler, gate, lift the quiet, hold the loud (see Arsenal.hpp). In order: the LEVELER (very slow: anything louder than its fader is brought toward it; LOUD lets go sooner and comes out louder, SOFT later and softer), the GATE (under its threshold a gentle downward expansion, 1 dB per dB, at most 30 dB), the LOW LEVEL (under its threshold the sound is lifted 1 ",
+      "tags": [
+        "LEVELER_RIDER"
+      ],
+      "param_count": 11
+    },
+    {
+      "plugin": "GlowLevel",
+      "description": "19 GLOWLEVEL \u2014 optical-style leveling: two big knobs (COMPRESSION = how hard, GAIN = how loud) and no attack / release knobs on purpose \u2014 the \"light cell\" sets its own timing from the music: about 10 ms to grab, a quick first recovery to half, then a slow tail that gets slower the longer and harder it has been working (0.5 .. 5 s). COMPRESS about 3:1, LIMITER about 10:1. HI FREQ DETECTOR EMPHASIS:",
+      "tags": [
+        "LEVELER_RIDER",
+        "COMP_OPTO",
+        "UTILITY"
+      ],
+      "param_count": 11
+    },
+    {
+      "plugin": "LevelPilot",
+      "description": "09 LEVELPILOT \u2014 automatic vocal leveling: a slow \"hand on the fader\" that rides the vocal toward a target level. No ratio, no squash (that is VOICEPRESS, 13): it moves the whole vocal's gain up or down, at motor speed, inside the limits you set. MUSIC INFLUENCE (needs the music on the sidechain): the target rises when the music is loud. BLEED GUARD: below this level it is not singing \u2014 the fader g",
+      "tags": [
+        "LEVELER_RIDER",
+        "VOCAL_STRIP",
+        "UTILITY"
+      ],
+      "param_count": 14
+    },
+    {
+      "plugin": "Riders",
+      "description": "WHEELMAN (vocal) and CHAUFFEUR (bass) \u2014 automatic level riders (see Arsenal.hpp).",
+      "tags": [
+        "LEVELER_RIDER"
+      ],
+      "param_count": 13
+    },
+    {
+      "plugin": "BigShot",
+      "description": "BIG SHOT \u2014 one-band maximizer (see Maximizers.hpp).",
+      "tags": [
+        "LIMITER_MASTER"
+      ],
+      "param_count": 6
+    },
+    {
+      "plugin": "LastWord",
+      "description": "LAST WORD \u2014 one-band maximizer with input faders, release and ceiling domain (see Maximizers.hpp).",
+      "tags": [
+        "LIMITER_MASTER"
+      ],
+      "param_count": 11
+    },
+    {
+      "plugin": "MasterLimiter",
+      "description": "44 MASTER LIMITER \u2014 the last plugin on a master: loud and safe, no peak over the CEILING. THRESHOLD pushes the level in, CEILING is the most the output reaches. LOOKAHEAD (0.1..10 ms) sets how early the limiter starts to turn down; the reported latency is a fixed 10 ms in every setting (the host wrapper cannot announce a change), the lookahead window moves inside it. ISP on: peaks between the samp",
+      "tags": [
+        "LIMITER_MASTER",
+        "LIMITER_TRUE_PEAK"
+      ],
+      "param_count": 16
+    },
+    {
+      "plugin": "PeakCitadel",
+      "description": "34 PEAKCITADEL \u2014 a loudness maximizer: broadband (BASIC / ADVANCED) or five-band (MULTIBAND) lookahead peak limiting. THRESHOLD (L / R, link) pushes the level into the limiter; OUTPUT CEILING (L / R, link) is the most the output can reach. DOMAIN: DIGITAL (sample peaks), ANALOG (a soft knee in the top 3 dB, still never over the ceiling) or TRUE PEAK (the peaks between the samples are caught too, r",
+      "tags": [
+        "LIMITER_MASTER",
+        "LIMITER_TRUE_PEAK"
+      ],
+      "param_count": 20
+    },
+    {
+      "plugin": "Auditor",
+      "description": "THE AUDITOR \u2014 loudness meter with gain and a true-peak limiter (see Garage.hpp). The sound: GAIN, then (always delayed by kAuditorLatency, so the latency never changes) the LIMITER: the true peak is read 4x oversampled one millisecond ahead, the gain eases down before a peak arrives and lets go over 100 ms. What comes out is measured: each side through the WEIGHTING and the optional pre-filters, s",
+      "tags": [
+        "LIMITER_TRUE_PEAK"
+      ],
+      "param_count": 18
+    },
+    {
+      "plugin": "Limiter",
+      "description": "",
+      "tags": [
+        "LIMITER_TRUE_PEAK"
+      ],
+      "param_count": 6
+    },
+    {
+      "plugin": "LoudnessMeter",
+      "description": "HEM THE ACCOUNTANT (see Tools.hpp): BS.1770 / EBU R128 loudness, loudness range, true peak, correlation. The audio passes through untouched.",
+      "tags": [
+        "LIMITER_TRUE_PEAK",
+        "ANALYZER_METER"
+      ],
+      "param_count": 2
+    },
+    {
+      "plugin": "BackAlley",
+      "description": "BACK ALLEY \u2014 lo-fi space: a worn echo and a spring or plate reverb, through the master filters (see Hideout.hpp).",
+      "tags": [
+        "LOFI_DEGRADER",
+        "REVERB_ALGO",
+        "REVERB_PLATE",
+        "DELAY_TAPE_BBD"
+      ],
+      "param_count": 15
+    },
+    {
+      "plugin": "DeadDrop",
+      "description": "DEAD DROP \u2014 hybrid delay (see Hideout.hpp). One delay line per side (3.6 s + the modulation). The repeats go round through the filters, the ANALOG stage (saturation that also holds FEEDBACK past 100 % in, a little noise, a darker loop) and, with LOFI, a sample-and-hold at a quarter of the rate. PING PONG crosses the feedback over (the input goes into the starting side only).",
+      "tags": [
+        "LOFI_DEGRADER",
+        "DELAY_TAPE_BBD",
+        "MODULATION_PHASE"
+      ],
+      "param_count": 20
+    },
+    {
+      "plugin": "EchoForge",
+      "description": "25 ECHOFORGE \u2014 modulated character delay: two delay times (1..5000 ms; HOST, BPM or MS, with TAP), DUAL LINK, PING PONG with DIRECTION, per-side POLARITY, FEEDBACK 0..200 % (past 100 % the repeats build until a soft saturator in the loop holds them), MODULATION up to audio rate (0.1 Hz .. 6 kHz: chorus-like wobble to FM grit), HP / LP in the loop, CHARACTER (OFF, 1..4: progressively darker, gritti",
+      "tags": [
+        "LOFI_DEGRADER",
+        "DELAY_DIGITAL",
+        "MODULATION_CHORUS"
+      ],
+      "param_count": 23
+    },
+    {
+      "plugin": "Lofi",
+      "description": "MIXTAPE (cassette deck), CRATE DIGGER (record player), SHREDDER (bits and sample rate down): see Comeback.hpp. These three are our own designs (not built after one original); they came back from retirement as they were in 0.13.0, with the cassette's drive moved onto the stage that only oversamples the harmonics (the top octave is no longer dulled by the oversampler).",
+      "tags": [
+        "LOFI_DEGRADER"
+      ],
+      "param_count": 15
+    },
+    {
+      "plugin": "PawnShop",
+      "description": "PAWN SHOP \u2014 lo-fi box: DEVICE, SPACE, NOISE, MECHANICS and the master section (see Garage.hpp). In order: INPUT; DEVICE (the band of the SOUND morphed by TONE, SQUASH, RINGER, the DECADE's band, limiting and distortion; MIX with what came in); NOISE when its PLACE is PRE; SPACE (echo and reverb in parallel, SPACE MIX); NOISE when POST; MECHANICS (a moving delay for WOW, a moving level for WOBBLE, ",
+      "tags": [
+        "LOFI_DEGRADER",
+        "REVERB_ALGO"
+      ],
+      "param_count": 36
+    },
+    {
+      "plugin": "MasterCouncil",
+      "description": "36 MASTERCOUNCIL \u2014 a classic studio mastering chain in five modules, in this order: INPUT     gain, TAPE EQ (FLAT / NAB->IEC / IEC->NAB at 7.5 or 15 IPS), polarity (L / R / BOTH), SWAP, BALANCE, PHASE (STEREO, or one side turned 90 degrees against the other) TONE      four bands (LOW, LOW-MID, HIGH-MID, HIGH), each with 5 stepped frequencies, GAIN, 5 shapes (SHELF / WIDE / MEDIUM / NARROW / TIGHT)",
+      "tags": [
+        "MASTER_CHAIN"
+      ],
+      "param_count": 25
+    },
+    {
+      "plugin": "Hustle",
+      "description": "HUSTLE \u2014 one LFO driving tremolo, vibrato and pan (see Hideout.hpp).",
+      "tags": [
+        "MODULATION_CHORUS",
+        "MODULATION_TREMOLO"
+      ],
+      "param_count": 15
+    },
+    {
+      "plugin": "Movement",
+      "description": "Modulation effects: CHORUS, FLANGER, PHASER, TREMOLO, ROTARY, AUTO FILTER (see Movement.hpp).",
+      "tags": [
+        "MODULATION_CHORUS",
+        "MODULATION_FLANGE",
+        "MODULATION_PHASE",
+        "MODULATION_TREMOLO"
+      ],
+      "param_count": 20
+    },
+    {
+      "plugin": "Racket",
+      "description": "THE RACKET \u2014 the pedalboard, one pedal at a time (see Streets.hpp). Only the chosen pedal runs. A pedal change fades the sound out (5 ms), clears the new pedal's state and fades back in (5 ms). The drive pedals clip at 4x the sample rate; every other pedal is held back by the same 23 samples, so the latency never changes with the pedal. Our readings where the original's guide leaves the sound open",
+      "tags": [
+        "MODULATION_CHORUS",
+        "GUITAR_AMP"
+      ],
+      "param_count": 59
+    },
+    {
+      "plugin": "Swerve",
+      "description": "SWERVE \u2014 flanger (see Hideout.hpp). Per side: a short delay line swept by an LFO around DELAY (DEPTH 100 % = from 0 up to twice DELAY). The wet copy goes through the FILTER (when on) and back into the line through FEEDBACK. TAPE delays the dry by DELAY too, so the sweep passes through zero. The right LFO runs STEREO degrees behind the left. TIE keeps RATE x DEPTH (the pitch wobble) where it was wh",
+      "tags": [
+        "MODULATION_CHORUS",
+        "MODULATION_FLANGE"
+      ],
+      "param_count": 17
+    },
+    {
+      "plugin": "ColdCase",
+      "description": "COLD CASE \u2014 swept notches with a feedback loop (see Hideout.hpp). The notch input (the track plus the loop's return, through LOW CUT) runs through a chain of notch filters spread over three octaves above a swept base frequency; DEPTH blends the chain against the input (NOTCH FLIP turns notches into peaks). The wet sound goes round the loop (DELAY, the right side DENSITY longer, HI TAME, LOOP FILTE",
+      "tags": [
+        "MODULATION_PHASE"
+      ],
+      "param_count": 32
+    },
+    {
+      "plugin": "SafeHouse",
+      "description": "SAFE HOUSE \u2014 two speakers in a room, heard through your head (see Hideout.hpp). Each speaker sits at an angle from where you face (FRONT spreads them, ROTATE turns your head). For each speaker and each ear: the far ear hears it later (Woodworth's head delay from the head's size) and darker (head shadow); a speaker behind you is darker in both ears. The room (AMOUNT) is early reflections from the s",
+      "tags": [
+        "PANNING_DISTANCE"
+      ],
+      "param_count": 8
+    },
+    {
+      "plugin": "MadeMan",
+      "description": "MADE MAN \u2014 pitch correction for one voice (see Streets.hpp). The sung pitch at the moment being heard (the PSOLA input's pitch track, kLatency behind the input) is compared with the allowed notes: the nearest one is the target. The target glides to a new note over NOTE GLIDE; the correction (RATIO of the way from the sung pitch to the target) glides over SPEED; SHIFT is added on top. When nothing ",
+      "tags": [
+        "PITCH_CORRECT",
+        "PITCH_FORMANT_FX"
+      ],
+      "param_count": 9
+    },
+    {
+      "plugin": "NoteForge",
+      "description": "05 NOTEFORGE \u2014 real-time vocal pitch correction, natural to robotic. Its own engine (not the rack's MADE MAN / PitchKit): a McLeod NSDF detector and a pitch-synchronous overlap-add shifter written for NoteForge. FORMANT = CORRECTED keeps the voice's formants (grains placed at the new period); NON-CORRECTED shifts them with the pitch (a two-tap resampling shifter). How the target is chosen: the nea",
+      "tags": [
+        "PITCH_CORRECT",
+        "PITCH_FORMANT_FX"
+      ],
+      "param_count": 17
+    },
+    {
+      "plugin": "ThroatShift",
+      "description": "07 THROATSHIFT \u2014 creative pitch and formant shifting with movement (doubles, chipmunk, monster, robot FLATTEN). An effect, not a tuner (NOTEFORGE corrects; this moves on purpose). Its own engine: a grain cloud whose grains are placed at the new pitch period (PITCH) and whose contents are read faster or slower (FORMANT), so the two move independently. Four modulators: M1 / M2 (LFO or 16-step sequen",
+      "tags": [
+        "PITCH_CORRECT",
+        "PITCH_FORMANT_FX",
+        "TUNER"
+      ],
+      "param_count": 25
+    },
+    {
+      "plugin": "BodyDouble",
+      "description": "BODY DOUBLE \u2014 doubler: four voices, each late, detuned, wobbling and panned, with feedback (see Hideout.hpp). Each voice: its own delay line (the input, plus its own feedback through the HI-PASS), then a pitch shifter (window by RANGE) at DETUNE + MOD (+ an octave down with OCTAVE), then the voices' shelves, GAIN and PAN. The direct path waits half the shifter's window when ALIGN DIRECT is on.",
+      "tags": [
+        "PITCH_FORMANT_FX",
+        "STEREO_IMAGER"
+      ],
+      "param_count": 16
+    },
+    {
+      "plugin": "ChoirForge",
+      "description": "12 CHOIRFORGE \u2014 eight harmony voices from one vocal. Each voice: its own interval (SEMITONES), scale steps (SCALE) or chord tone (CHORD) \u2014 or a FIXED NOTE \u2014 plus fine tune, formant, delay with feedback, a filter, pan and level. The sung note is read once; every voice is its own grain stream placed at its own period, so voices stay in tune with each other and the key. SOURCE CORRECTION can tune the",
+      "tags": [
+        "PITCH_FORMANT_FX",
+        "HARMONIZER"
+      ],
+      "param_count": 23
+    },
+    {
+      "plugin": "DrumKey",
+      "description": "38 DRUMKEY \u2014 retunes the ring of a drum without touching the rest of the hit. A FOCUS band (FOCUS LOW .. FOCUS HIGH, 98..988 Hz, dragged on the graph) is split out; while that band is over the THRESHOLD the band is pitch-shifted by FORMANT SHIFT (-1200 .. +1200 cents), easing in and out at SPEED (15..50 ms). PROCESSED TRIM sets the shifted band's level, FULL OUTPUT the overall level. MONITOR plays",
+      "tags": [
+        "PITCH_FORMANT_FX",
+        "DRUM_TOOL",
+        "UTILITY"
+      ],
+      "param_count": 12
+    },
+    {
+      "plugin": "GrandLarceny",
+      "description": "GRAND LARCENY \u2014 electric grand piano (see Holdouts.hpp). A voice is a struck string pair and its pickup, as partials: for partial k of a note at f0, its frequency k f0 sqrt(1 + B k^2) (B, the strings' stiffness, grows toward the top), its level from where the hammer hits (1/8.5 of the string: a dip near the 8th and 17th partials; a struck string's partials fall as 1/k), from how hard (a harder blo",
+      "tags": [
+        "PITCH_FORMANT_FX",
+        "REVERB_ALGO",
+        "MODULATION_CHORUS",
+        "MODULATION_PHASE",
+        "MODULATION_TREMOLO",
+        "GUITAR_AMP",
+        "PIANO_TOOL"
+      ],
+      "param_count": 36
+    },
+    {
+      "plugin": "Informant",
+      "description": "THE INFORMANT \u2014 vocoder with its own eight-voice synth, noise, morph EQ and a four-way mixer (see Hideout.hpp). The modulator (after PRESSURE) runs through 32 analysis bands, placed FORMANT times lower or higher than the synthesis bands. The carrier (stereo) and the noise run through the synthesis bands; each band is turned to the level the modulator has there (the band's own level divided out fir",
+      "tags": [
+        "PITCH_FORMANT_FX",
+        "VOCODER"
+      ],
+      "param_count": 24
+    },
+    {
+      "plugin": "Promotion",
+      "description": "PROMOTION \u2014 pitch shifter (see Streets.hpp). Four grain shifters per side, one per MODE: SMOOTH (70 ms grains, for held notes), SYNC (55 ms), TRANSIENT (40 ms, and on every attack the shifter jumps to the newest sound so the hit stays sharp) and PUNCHY (22 ms, for rhythm). The shorter ones are delayed to line up with SMOOTH, so the latency never changes; switching MODE crossfades. The ratio comes ",
+      "tags": [
+        "PITCH_FORMANT_FX"
+      ],
+      "param_count": 5
+    },
+    {
+      "plugin": "VoiceCircuit",
+      "description": "04 VOICECIRCUIT \u2014 vocal resynthesis: the voice's formants (a 20-band vocoder per engine) imprinted on two synth engines that play the sung note (AUTO), held MIDI notes (MIDI) or an external carrier (EXTERNAL, from the sidechain). Mixer of VOICE / SYNTH / PROCESSED, vocal utility, and an FX rack (chorus, delay, reverb, drive). Its own engine: none of the rack's vocoder / reverb code is used. Dead f",
+      "tags": [
+        "PITCH_FORMANT_FX",
+        "VOCODER",
+        "REVERB_ALGO",
+        "MODULATION_CHORUS"
+      ],
+      "param_count": 47
+    },
+    {
+      "plugin": "Wiseguys",
+      "description": "WISEGUYS \u2014 voice harmonizer: six PSOLA voices over the original (see Streets.hpp). The pitch is read from the left and right together. Each voice: its own PSOLA synthesis at its PITCH (with FORMANT moved by its own amount plus what LINK adds), then its DELAY (plus its ANIMATE drift), GAIN and PAN. The DIRECT voice is the input itself, delayed to line up (kLatency), then its own DELAY and GAIN.",
+      "tags": [
+        "PITCH_FORMANT_FX",
+        "HARMONIZER"
+      ],
+      "param_count": 8
+    },
+    {
+      "plugin": "Fixer",
+      "description": "THE FIXER \u2014 three dynamic cuts: mud, harshness, fizz (see Hideout.hpp).",
+      "tags": [
+        "RESONANCE_SUPPRESS"
+      ],
+      "param_count": 2
+    },
+    {
+      "plugin": "ResonanceGuard",
+      "description": "14 RESONANCEGUARD \u2014 finds and pushes down harsh ringing peaks only while they ring. A short-time spectrum (sqrt-Hann, 75 % overlap) is compared, bin by bin, with a threshold curve: the spectrum's own smoothed shape (DETAIL sets how smooth), or a LEARNed curve, or the sidechain's (SC FOLLOW), moved by THRESHOLD, TILT and up to eight NODES. Anything poking over the curve is pulled down by SENSITIVIT",
+      "tags": [
+        "RESONANCE_SUPPRESS",
+        "UTILITY"
+      ],
+      "param_count": 28
+    },
+    {
+      "plugin": "BigHouse",
+      "description": "BIG HOUSE \u2014 reverb with twelve kinds of space (see Hideout.hpp). Input -> PRE-DELAY -> early reflections; the tail is fed the input and (DIFFUSION) the early reflections, decays per band (TIME x the damping ratios), goes through its EQ, and for the shaped kinds through an envelope that restarts at every new hit (BACKWARDS swells, GATED holds then shuts, DECAY under 3.5 shortens any tail).",
+      "tags": [
+        "REVERB_ALGO"
+      ],
+      "param_count": 20
+    },
+    {
+      "plugin": "ChamberPlate",
+      "description": "24 CHAMBERPLATE \u2014 two vintage ambience engines on one panel, run in series: CHAMBER: an echo-chamber model (a speaker playing into a hard room, picked up by mics) plus a tape delay. Input faders -> CHAMBER INPUT FILTER (top cut, bass cut, bell) -> two parallel paths: TAPE DELAY (left / right times, link, host sync, feedback with its own filter, tape drive and wow / flutter) and the CHAMBER (ROOM A",
+      "tags": [
+        "REVERB_ALGO",
+        "REVERB_PLATE"
+      ],
+      "param_count": 43
+    },
+    {
+      "plugin": "Coil",
+      "description": "COIL \u2014 spring reverb (see Comeback.hpp). Each side runs the tank's two or three springs in parallel. A spring is a loop: a delay (its length), a chain of first-order all-passes (the dispersion that makes the \"drip\": high frequencies arrive at different times than low ones), a low-pass (the spring's bandwidth) and a gain (the decay). The right side's springs are a little longer than the left's, as ",
+      "tags": [
+        "REVERB_ALGO",
+        "REVERB_SPRING"
+      ],
+      "param_count": 10
+    },
+    {
+      "plugin": "DepthMatrix",
+      "description": "27 DEPTHMATRIX \u2014 a routable space workstation: four delays (DUAL ECHO, TRIGGER ECHO, SLAPBACK, ENSEMBLE) and four reverbs (PLATE, ROOM, HALL, HUGE), a 4 x 5 send grid and an 8-strip mixer. DUAL ECHO     two independent echoes (TIME 1 left, TIME 2 right + OFFSET), feedback, mod. TRIGGER ECHO  an echo that only records while it is triggered: AUTO opens on each hit (a transient detector), MANUAL open",
+      "tags": [
+        "REVERB_ALGO",
+        "REVERB_PLATE",
+        "MODULATION_CHORUS",
+        "MULTIFX_SPACE"
+      ],
+      "param_count": 12
+    },
+    {
+      "plugin": "DriveBy",
+      "description": "DRIVE-BY \u2014 a sound passing by on a track (see Hideout.hpp). The source moves along a straight line that passes CLOSE metres in front of the listener, from START to END in TRACK TIME seconds, nearest at CENTER TIME. What the listener hears left the source r / c seconds ago (c = 343 m/s): reading a delay line at that changing delay bends the pitch by itself (PITCH scales the delay, so 0 % = no bend)",
+      "tags": [
+        "REVERB_ALGO",
+        "PANNING_DISTANCE"
+      ],
+      "param_count": 21
+    },
+    {
+      "plugin": "Fingerprint",
+      "description": "FINGERPRINT \u2014 convolution reverb (see Holdouts.hpp). The impulse responses are made here, not recorded: for a room, the direct sound, early reflections (a seeded pattern of taps per side) and a tail of noise in seven octave bands, each band dying at its own reverb time after a short build-up; for a plate, the dense tail alone; for a spring, the response of spring loops (as in COIL) to a click. Eac",
+      "tags": [
+        "REVERB_ALGO",
+        "REVERB_CONV",
+        "REVERB_SPRING",
+        "REVERB_PLATE"
+      ],
+      "param_count": 10
+    },
+    {
+      "plugin": "HemReverb",
+      "description": "47 REVERB \u2014 an all-purpose reverb with five room types, each its own design (not one engine with presets): HALL     six delay lines mixed through an orthogonal (Householder) matrix: smooth and wide PLATE    two cross-coupled loops of nested all-passes: very dense, bright, fast build-up ROOM     sixteen early reflections into four short damped combs per side: close and woody CHAMBER  a ring of six ",
+      "tags": [
+        "REVERB_ALGO",
+        "REVERB_PLATE"
+      ],
+      "param_count": 15
+    },
+    {
+      "plugin": "MotionField",
+      "description": "26 MOTIONFIELD \u2014 a chorus -> delay -> reverb chain with a MORPH slider that sweeps any of eight controls at once between their own RANGE MIN and RANGE MAX (or the other way, DIRECTION INVERT). Routing: INPUT > CHORUS > [TO DELAY] > DELAY > [TO REVERB] > REVERB > OUTPUT. Each stage passes its input straight on and adds its own effect: the chorus blends in its moving voices (INTENSITY), the delay ad",
+      "tags": [
+        "REVERB_ALGO",
+        "MODULATION_CHORUS",
+        "MULTIFX_SPACE"
+      ],
+      "param_count": 39
+    },
+    {
+      "plugin": "Space",
+      "description": "Reverbs and echoes: HALL, ROOM, PLATE, SPRING, TAPE ECHO, DIGITAL DELAY (see Space.hpp).",
+      "tags": [
+        "REVERB_ALGO",
+        "REVERB_PLATE",
+        "DELAY_TAPE_BBD",
+        "DELAY_DIGITAL"
+      ],
+      "param_count": 17
+    },
+    {
+      "plugin": "Speakeasy",
+      "description": "SPEAKEASY \u2014 a room and a distance (see Hideout.hpp). From ROOM SIZE (volume) the room's edge l = cbrt(V): the early reflections arrive from (the extra path round a wall at DISTANCE) up to about 2 l / c later. With REAL ROOM on, the levels follow a real room: the direct sound falls as 1 / DISTANCE, the reverb stays where the critical distance (0.057 sqrt(V / T60) m) puts it, and the reverb starts a",
+      "tags": [
+        "REVERB_ALGO",
+        "PANNING_DISTANCE"
+      ],
+      "param_count": 25
+    },
+    {
+      "plugin": "RoomEraser",
+      "description": "41 ROOMERASER \u2014 takes the room off a recording while keeping the direct hit. A quick level follower is compared with a held peak level: right at each attack they agree (the direct sound passes), and as the sound dies into its room tail the quick level falls under the held peak; the further it falls, the more the tail is turned down. AMOUNT sets how hard (up to 24 dB), SENSITIVITY how early in the ",
+      "tags": [
+        "ROOM_REMOVER"
+      ],
+      "param_count": 7
+    },
+    {
+      "plugin": "GoldChain",
+      "description": "GOLD CHAIN \u2014 one-knob tone: warmth, density and sheen that grow together (see ToneShop.hpp).",
+      "tags": [
+        "SATURATION_COLOR"
+      ],
+      "param_count": 5
+    },
+    {
+      "plugin": "ReelAura",
+      "description": "33 REELAURA \u2014 a full tape machine with its own tape echo. TAPE: input and output faders per side (INVERSE LINK: raising the input lowers the output by the same amount), TAPE CHARACTER A / B / C, SPEED 7.5 / 15 IPS (head bump and top end move), BIAS NOM / +3 / +5 (over-bias = darker and cleaner), TRACK A / A+B / B (A+B sums two heads a hair apart), CALIBRATION (how hot the tape is hit), SATURATION,",
+      "tags": [
+        "SATURATION_TAPE",
+        "DELAY_TAPE_BBD"
+      ],
+      "param_count": 32
+    },
+    {
+      "plugin": "ReelMoney",
+      "description": "REEL MONEY \u2014 tube tape machine with a tape echo (see Garage.hpp). In order: INTO TAPE, the input tube stage (4x oversampled harmonics), then two paths of the same length: TAPE   pre-emphasis, the tape's saturation (TAPE LEVEL drives it; the level is made up), de-emphasis, the head bump and the top-end loss of the SPEED and BIAS, WOBBLE (a moving delay and a little level flutter), the echo taken of",
+      "tags": [
+        "SATURATION_TAPE",
+        "DELAY_TAPE_BBD"
+      ],
+      "param_count": 15
+    },
+    {
+      "plugin": "ColorFx",
+      "description": "Colour plug-ins: TUBE SAT, PREAMP, CASSETTE, VINYL, BIT CRUSHER, TRANSFORMER (see ColorFx.hpp).",
+      "tags": [
+        "SATURATION_TUBE",
+        "SATURATION_COLOR",
+        "LOFI_DEGRADER"
+      ],
+      "param_count": 5
+    },
+    {
+      "plugin": "Hothead",
+      "description": "HOTHEAD \u2014 one-knob overdrive (see Garage.hpp). In order: a pedal's input coupling (a gentle low cut that rises with DRIVE), a mid push around 720 Hz, the clipping (lopsided like a pair of mismatched diodes, 4x oversampled: only what it adds goes through the oversampler), a warmth filter that closes from 20 kHz to 3.5 kHz, and the level made up so turning DRIVE doesn't simply make it louder. At DRI",
+      "tags": [
+        "SATURATION_TUBE",
+        "GUITAR_AMP"
+      ],
+      "param_count": 1
+    },
+    {
+      "plugin": "TubePreamp",
+      "description": "51 TUBE PREAMP \u2014 a tube amp stage you pick and drive, with an amp-style tone section. GAIN (-20..+40 dB) sets how hot the tube is hit; DRIVE (0..10) how far into the tube's curve it goes (0 = clean). TUBE STAGE: 12AX7 (high-gain preamp tube: strong even + odd, asymmetric), 12AU7 (lower gain: soft and mostly low-order), 6L6 (power tube: rounder, odd-rich, it sags under load). CHARACTER: CLEAN / WAR",
+      "tags": [
+        "SATURATION_TUBE"
+      ],
+      "param_count": 12
+    },
+    {
+      "plugin": "ImpactCrown",
+      "description": "35 IMPACTCROWN \u2014 a one-screen \"make it hit harder\" tool. INPUT gain with a sensitivity readout, then four enhancers, each with its own ENABLE: LOW      lifts and thickens the low end at the chosen NOTE (C1..C3) and adds its harmonics so it reads on small speakers BODY     fills the low mids (around 220 Hz) with a little even-harmonic warmth ENHANCE  a presence exciter (harmonics above 2 kHz), with",
+      "tags": [
+        "STEREO_IMAGER",
+        "DRUM_TOOL",
+        "UTILITY"
+      ],
+      "param_count": 18
+    },
+    {
+      "plugin": "Ivories",
+      "description": "IVORIES \u2014 piano tone: one PIANO knob, a soft stereo slap, a doubler (see ToneShop.hpp).",
+      "tags": [
+        "STEREO_IMAGER",
+        "PIANO_TOOL"
+      ],
+      "param_count": 8
+    },
+    {
+      "plugin": "Bass",
+      "description": "LOW RIDER, UNDERTOW, DEEP POCKETS, LOW PROFILE \u2014 the low-end makers (see ToneShop.hpp). Two engines. The octave engine (LOW RIDER, UNDERTOW) follows the band's waveform with a flip-flop that changes state at every other rising zero crossing (with a little hysteresis), so it runs at half the pitch (and a second one at a quarter); the square it makes is scaled by the band's level and rounded by a lo",
+      "tags": [
+        "SUB_BASS_TOOL",
+        "UTILITY"
+      ],
+      "param_count": 30
+    },
+    {
+      "plugin": "BassBeacon",
+      "description": "40 BASSBEACON \u2014 bass that reads on small speakers. SUB_GAIN lifts the low end around FREQ (30..120 Hz); HARMONICS grows 2nd and 3rd harmonics out of that low band and adds them in the upper bass (2..5 x FREQ), where small speakers can play them. TIGHT_HPF (OFF or 20..50 Hz) clears rumble under the bass; MONO_BELOW (OFF or 60..200 Hz) sums everything under the cutoff to mono through a Linkwitz-Rile",
+      "tags": [
+        "SUB_BASS_TOOL"
+      ],
+      "param_count": 10
+    },
+    {
+      "plugin": "SubArchitect",
+      "description": "03 SUB-BASS & 808 ARCHITECT \u2014 builds the low end of an 808 or bass: a real sub one octave BELOW the note (a tracked sine, or an octave divider), punch, tightness, a duck when the kick clicks, phase rotation, cleanup and a mono-maker, then a trim / clip stage with oversampling. Different from BASSBEACON (40), which adds harmonics ABOVE the bass for small speakers. Signal path: input -> [wet chain] ",
+      "tags": [
+        "SUB_BASS_TOOL",
+        "UTILITY"
+      ],
+      "param_count": 28
+    },
+    {
+      "plugin": "HeavyHitter",
+      "description": "HEAVY HITTER \u2014 drum enhancer (see Garage.hpp). In order: SENSITIVITY, SNAP (a transient shaper: a fast and a slow follower; where the fast one is above the slow one a hit is starting, and that moment is lifted by up to 12 dB at SNAP 100), THUMP and TREBLE (eqkit bands placed per drum: everything glides), OUTPUT. Zero latency.",
+      "tags": [
+        "TRANSIENT_DESIGNER",
+        "DRUM_TOOL"
+      ],
+      "param_count": 6
+    },
+    {
+      "plugin": "HitContour",
+      "description": "37 HITCONTOUR \u2014 detailed transient shaping for drums. Each hit is spotted when its quick level jumps over its slow level (SENSITIVITY: 0 = only big hits, 100 = small ones too). ATTACK   AMOUNT (-100 .. +100: cut or boost the front of the hit), SENSITIVITY, SHAPE (NEEDLE = a sharp spike fading fast, NAIL = held flat then cut off, BLUNT = rounded), DURATION (0.5 .. 500 ms, how long the front lasts) ",
+      "tags": [
+        "TRANSIENT_DESIGNER",
+        "DRUM_TOOL"
+      ],
+      "param_count": 12
+    },
+    {
+      "plugin": "Knockout",
+      "description": "KNOCKOUT \u2014 transient designer (see Arsenal.hpp).",
+      "tags": [
+        "TRANSIENT_DESIGNER"
+      ],
+      "param_count": 11
+    },
+    {
+      "plugin": "Transients",
+      "description": "HAYMAKER (one band) and FOUR KINGS (four bands) \u2014 transient shapers (see Arsenal.hpp). A transient is the level jumping faster than DURATION allows: a fast follower (instant up) against a slow one that takes DURATION to rise. How far the fast one gets ahead, past what SENS asks for, says how much of a transient it is; the gain moves by up to RANGE on it (plus = harder hits, minus = softer) and com",
+      "tags": [
+        "TRANSIENT_DESIGNER",
+        "UTILITY"
+      ],
+      "param_count": 8
+    },
+    {
+      "plugin": "Backbone",
+      "description": "BACKBONE \u2014 two-fader loudness: lifts the quiet parts and holds the loud ones (see Arsenal.hpp). LOW LEVEL 0..48 dB: how much the quiet parts come up. Under its threshold (LOW LEVEL - 60 dBFS: higher LEVEL. HIGH LEVEL 0..-48 dB: the threshold the loud parts are held down from (3:1), with automatic make-up so a full-scale peak stays at full scale. OUTPUT 0..-48 dB.",
+      "tags": [
+        "UNCLASSIFIED"
+      ],
+      "param_count": 3
+    },
+    {
+      "plugin": "Breathless",
+      "description": "BREATHLESS \u2014 finds breaths between the words and turns them down (see Arsenal.hpp).",
+      "tags": [
+        "UNCLASSIFIED"
+      ],
+      "param_count": 7
+    },
+    {
+      "plugin": "BusGlue",
+      "description": "",
+      "tags": [
+        "UNCLASSIFIED"
+      ],
+      "param_count": 8
+    },
+    {
+      "plugin": "Clone",
+      "description": "THE MOLD and THE FORGER \u2014 the EQ cloner (see Clone.hpp). THE MOLD's test signal is a multisine: every FFT bin from 20 Hz to 20 kHz of an 8192-sample period, all at the same level, with random phases, so one period of the return, divided by one period of what was sent, is the loop's response (its delay included, as a phase slope). Periods are averaged (each new one counts half), the delay is read o",
+      "tags": [
+        "UNCLASSIFIED"
+      ],
+      "param_count": 8
+    },
+    {
+      "plugin": "Cutthroat",
+      "description": "CUTTHROAT (high-pass + low-pass, left and right sets) and TUNNEL VISION (one-knob filter) (see ToneShop.hpp). Both glide: the frequencies move toward the knob (log steps, about 20 ms) and the filters are redesigned every 2 samples while they move (bigger steps ring near the top of the range). CUTTHROAT's filters are 3rd-order Butterworth (a 1st- order section and a 2nd-order one with Q 1); switchi",
+      "tags": [
+        "UNCLASSIFIED"
+      ],
+      "param_count": 3
+    },
+    {
+      "plugin": "EliteEq",
+      "description": "",
+      "tags": [
+        "UNCLASSIFIED"
+      ],
+      "param_count": 13
+    },
+    {
+      "plugin": "Heavyweight",
+      "description": "HEAVYWEIGHT \u2014 punchy compressor with an analog stage (see Arsenal.hpp).",
+      "tags": [
+        "UNCLASSIFIED"
+      ],
+      "param_count": 13
+    },
+    {
+      "plugin": "HighRoller",
+      "description": "HIGH ROLLER \u2014 five-band parallel enhancer: a processed copy per band mixed with the untouched sound (see ToneShop.hpp).",
+      "tags": [
+        "UNCLASSIFIED"
+      ],
+      "param_count": 8
+    },
+    {
+      "plugin": "Switchblade",
+      "description": "SWITCHBLADE \u2014 the channel compander: compressor / expander, gate / expander, filter (see Arsenal.hpp).",
+      "tags": [
+        "UNCLASSIFIED"
+      ],
+      "param_count": 30
+    },
+    {
+      "plugin": "TommyGun",
+      "description": "TOMMY GUN \u2014 one-knob tempo pump (see Arsenal.hpp).",
+      "tags": [
+        "UNCLASSIFIED"
+      ],
+      "param_count": 5
+    },
+    {
+      "plugin": "TubeEq",
+      "description": "",
+      "tags": [
+        "UNCLASSIFIED"
+      ],
+      "param_count": 12
+    },
+    {
+      "plugin": "IronFist",
+      "description": "IRON FIST \u2014 input-driven console channel compressor + limiter, de-ess, analog iron (see Arsenal.hpp).",
+      "tags": [
+        "UTILITY"
+      ],
+      "param_count": 15
+    },
+    {
+      "plugin": "Setup",
+      "description": "THE SETUP \u2014 a filter played by an LFO, a step sequencer and an envelope follower, with a delay (see ToneShop.hpp). Per sample: INPUT; the movers (LFO, SEQUENCER, FOLLOWER) give -1..1 (the follower 0..1), each target adds them up by their DEPTHs and SMOOTH rounds the result off. The delay (ROUTE 0) runs first; then DRIVE, the filter (a zero-delay state-variable filter, one or two of them for 12 or ",
+      "tags": [
+        "UTILITY"
+      ],
+      "param_count": 30
+    },
+    {
+      "plugin": "Tape",
+      "description": "",
+      "tags": [
+        "UTILITY"
+      ],
+      "param_count": 8
+    },
+    {
+      "plugin": "Restorer",
+      "description": "",
+      "tags": [
+        "VOCAL_NR"
+      ],
+      "param_count": 8
+    },
+    {
+      "plugin": "VoxKit",
+      "description": "MOUTHPIECE, SLINGER and STREET TEAM \u2014 the voice and guitar dynamics and the channel (see Hideout.hpp).",
+      "tags": [
+        "VOCAL_NR",
+        "CHANNEL_STRIP"
+      ],
+      "param_count": 17
+    },
+    {
+      "plugin": "LeadSuite",
+      "description": "11 LEADSUITE \u2014 a whole vocal chain on six faders: BASS, TREBLE, COMPRESS, REVERB, DELAY, PITCH (doubler). Each fader -10 .. +10 with three flavours and an OFF switch. Different from CHANNELMATRIX (29) / CONSOLECORE (28): macro faders with voiced flavours, not a knob per stage. What a fader's sign means: BASS / TREBLE cut (-) or boost (+); COMPRESS squeezes the peaks (+) or gently expands the quiet",
+      "tags": [
+        "VOCAL_STRIP",
+        "CHANNEL_STRIP",
+        "REVERB_ALGO",
+        "STEREO_IMAGER"
+      ],
+      "param_count": 6
+    },
+    {
+      "plugin": "Specialty",
+      "description": "SUB, BASS TIGHTENER, VOCAL STRIP (see Specialty.hpp).",
+      "tags": [
+        "VOCAL_STRIP",
+        "SUB_BASS_TOOL"
+      ],
+      "param_count": 11
+    },
+    {
+      "plugin": "VoicePress",
+      "description": "13 VOICEPRESS \u2014 vocal dynamics on three controls: GATE (downward expander for the noise between lines), COMPRESSION (one fader: lowers the threshold and makes up half of what it takes), OUTPUT CEILING (a peak limiter that never lets a sample past it). Different from LEVELPILOT (09, a slow rider): this grabs peaks fast. SIGNAL PATH: COMPRESS (3:1, 5 ms / 80 ms, soft knee) or LIMIT (10:1, 0.5 ms / 5",
+      "tags": [
+        "VOCAL_STRIP",
+        "SUB_BASS_TOOL"
+      ],
+      "param_count": 8
+    },
+    {
+      "plugin": "VoiceVeil",
+      "description": "08 VOICEVEIL \u2014 vocal noise reduction (hum, hiss, room tone, fans) with classical DSP: a short-time spectrum (sqrt-Hann, 75 % overlap), a per-bin noise profile learned in the gaps (frames whose level sits at the running floor \u2014 a held note is never learned as noise), and a smoothed Wiener-style gain. Until it has heard a gap it removes nothing. No trained model (approved 2026-11-27). Different from",
+      "tags": [
+        "VOCAL_STRIP",
+        "VOCAL_NR"
+      ],
+      "param_count": 6
+    },
+    {
+      "plugin": "Vpra",
+      "description": "02 V.P.R.A. \u2014 Vocal Presence & Resonance Architect. One screen for a vocal's tone: fixed vocal-voiced tone knobs, one resonance band (static or dynamic), one de-resonator that only cuts when its spot rings louder than the voice around it, saturation, stereo image. No learning (that is TONECOMPASS's job, dropped from the roster) and no free EQ nodes. Dead flat on load: low cut at 20 Hz = off, every",
+      "tags": [
+        "VOCAL_STRIP",
+        "STEREO_IMAGER"
+      ],
+      "param_count": 26
+    }
+  ]
+}

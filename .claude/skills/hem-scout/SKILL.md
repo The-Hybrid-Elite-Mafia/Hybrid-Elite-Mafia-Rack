@@ -10,6 +10,29 @@ Steven invokes this skill to find new plugins to clone-in-spirit, wire them
 into the Elite Rack and auto-update the manual, in **one** pass, with **zero**
 manual follow-up.
 
+## Phase 0 - MANDATORY anti-duplicate inventory check (runs BEFORE Phase 1)
+
+Before fetching a single web page or listing a single scouted plugin, the
+skill **must**:
+
+1. Run `python tools/hem_inventory.py` to regenerate
+   `docs/hem_plugin_inventory.json`.
+2. Load the inventory - every existing HEM plugin is tagged with one or
+   more function tags (e.g. `COMP_FET`, `REVERB_ALGO`, `VOCAL_STRIP`).
+3. For every candidate that Phase 1 pulls from the web, compute its
+   function tag and look up `by_tag[tag]` in the inventory.
+4. **If the tag is already covered**, do NOT show that candidate in the
+   shortlist shown to Steven. Move it to a separate "ALREADY COVERED"
+   section instead, naming the exact HEM plugin(s) that cover it.
+5. Only candidates whose function tag has **zero** matches in the
+   inventory, or whose nuance differs materially (list the nuance),
+   may appear in the primary "NEW GAP" shortlist.
+6. Append the full duplicate-vs-gap audit to
+   `docs/HEM_DUPLICATE_AUDIT.md` for Steven's record.
+
+This is non-negotiable. A `/hem-scout` run that shows Steven a duplicate
+has failed Phase 0 and must be re-done before it reaches him.
+
 ## Phase 1 - Scout and list
 
 1. If Steven passed a website URL, fetch it with WebFetch and extract the
