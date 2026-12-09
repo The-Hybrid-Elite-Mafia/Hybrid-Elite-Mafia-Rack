@@ -78,9 +78,17 @@ add_library(hem_core STATIC
     src/project/HemProject.cpp
 
     src/ui/ControlManifest.cpp
+    src/ui/ParamBus.cpp
+    src/ui/PixelBuffer.cpp
+    src/ui/HitTest.cpp
+    src/ui/Renderer.cpp
+    src/ui/EngineGlue.cpp
+
+    src/audio/AudioIo.cpp
 )
 target_include_directories(hem_core PUBLIC
-    ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/tools)
 target_compile_features(hem_core PUBLIC cxx_std_23)
 
 if(WIN32)
@@ -98,6 +106,14 @@ target_link_libraries(gen_assets PRIVATE hem_core)
 target_include_directories(gen_assets PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/src)
+
+# --- Main application executable (headless CI harness; GLFW layer on Win) --
+add_executable(HybridEliteMafia_RiffForgeStudio src/main.cpp)
+target_link_libraries(HybridEliteMafia_RiffForgeStudio PRIVATE hem_core)
+target_include_directories(HybridEliteMafia_RiffForgeStudio PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/src)
+add_dependencies(HybridEliteMafia_RiffForgeStudio gen_assets)
 
 if(HEM_GENERATE_ASSETS)
     add_custom_command(TARGET gen_assets POST_BUILD

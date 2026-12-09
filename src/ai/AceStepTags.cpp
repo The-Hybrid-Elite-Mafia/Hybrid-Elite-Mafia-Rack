@@ -15,13 +15,6 @@ std::string lowerTrim(std::string s) {
     return s;
 }
 
-bool containsAny(const std::string& hay, std::string_view needle) {
-    if (needle.empty()) return false;
-    const std::string h = lowerTrim(hay);
-    const std::string n = lowerTrim(std::string(needle));
-    return h.find(n) != std::string::npos;
-}
-
 } // namespace
 
 void TagSet::addTag(std::string t) {

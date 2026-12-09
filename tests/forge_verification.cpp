@@ -37,8 +37,15 @@
 #include "project/WavIo.hpp"
 
 #include "ui/ControlManifest.hpp"
+#include "ui/EngineGlue.hpp"
+#include "ui/HitTest.hpp"
+#include "ui/ParamBus.hpp"
+#include "ui/PixelBuffer.hpp"
+#include "ui/Renderer.hpp"
 #include "ui/Theme.hpp"
+#include "audio/AudioIo.hpp"
 #include "tools/MiniPng.hpp"
+#include "tools/MiniPngRead.hpp"
 
 #include <atomic>
 #include <cmath>
@@ -653,6 +660,142 @@ void gate_AssetFilesExistAndValid() {
 
 } // namespace
 
+// ---- Phase 9-12 gates (UI runtime, engine glue, audio) --------------------
+
+void gate_ParamBus_SetGetFireConsume() {
+    hem::ui::ParamBus bus;
+    bus.set(hem::ui::ParamId::SessionBpm, 174.0f);
+    check(std::fabs(bus.get(hem::ui::ParamId::SessionBpm) - 174.0f) < 1e-5f,
+          "ParamBus set/get round-trips a float");
+    check(!bus.consume(hem::ui::ParamId::TransportPlay),
+          "ParamBus consume on unfired trigger returns false");
+    bus.fire(hem::ui::ParamId::TransportPlay);
+    check(bus.consume(hem::ui::ParamId::TransportPlay),
+          "ParamBus consume returns true once after fire");
+    check(!bus.consume(hem::ui::ParamId::TransportPlay),
+          "ParamBus consume returns false on second read");
+    bus.resetToDefaults();
+    check(std::fabs(bus.get(hem::ui::ParamId::SessionBpm) - 120.0f) < 1e-5f,
+          "ParamBus resetToDefaults restores BPM to 120");
+}
+
+void gate_MiniPngRoundtrip() {
+    const int w = 16, h = 8;
+    std::vector<std::uint8_t> src(static_cast<std::size_t>(w * h * 4));
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            const std::size_t i = (static_cast<std::size_t>(y) *
+                                   static_cast<std::size_t>(w) +
+                                   static_cast<std::size_t>(x)) * 4u;
+            src[i + 0] = static_cast<std::uint8_t>(x * 16);
+            src[i + 1] = static_cast<std::uint8_t>(y * 32);
+            src[i + 2] = 0x55;
+            src[i + 3] = 0xFF;
+        }
+    }
+    const std::string path = "build/_mini_png_roundtrip.png";
+    const bool wrote = hem::tools::writeRgbaPng(path, src.data(), w, h);
+    check(wrote, "MiniPng writeRgbaPng writes a file");
+    hem::png::Image img;
+    const bool read = hem::png::load(path, img);
+    check(read, "MiniPngRead loads the file back");
+    check(static_cast<int>(img.width) == w && static_cast<int>(img.height) == h,
+          "MiniPng round-trip preserves dimensions",
+          "got " + std::to_string(img.width) + "x" + std::to_string(img.height));
+    bool ok = img.pixels.size() == src.size();
+    for (std::size_t i = 0; ok && i < src.size(); ++i) ok = (img.pixels[i] == src[i]);
+    check(ok, "MiniPng round-trip preserves every pixel byte");
+    std::remove(path.c_str());
+}
+
+void gate_HitTest() {
+    std::size_t n = 0;
+    const auto* m = hem::ui::controlManifest(n);
+    const hem::ui::ControlDecl* play = nullptr;
+    for (std::size_t i = 0; i < n; ++i) {
+        if (m[i].tab == hem::ui::Tab::ArrangeRiffLab &&
+            m[i].param == hem::ui::ParamId::TransportPlay) {
+            play = &m[i];
+            break;
+        }
+    }
+    check(play != nullptr, "ParamId::TransportPlay has a control on Tab 1");
+    if (!play) return;
+    const int cx = play->rect.x + play->rect.w / 2;
+    const int cy = play->rect.y + play->rect.h / 2;
+    const auto* hit = hem::ui::hitTest(hem::ui::Tab::ArrangeRiffLab, cx, cy);
+    check(hit != nullptr && hit->param == hem::ui::ParamId::TransportPlay,
+          "HitTest at the Play button center returns TransportPlay");
+    check(hem::ui::hitTest(hem::ui::Tab::ArrangeRiffLab, -1, -1) == nullptr,
+          "HitTest off-canvas returns nullptr");
+}
+
+void gate_EngineGlue_SyncsFromBus() {
+    hem::ui::ParamBus   bus;
+    hem::ui::EngineGlue glue(48000.0);
+    bus.set(hem::ui::ParamId::SessionBpm, 174.0f);
+    bus.fire(hem::ui::ParamId::TransportPlay);
+    bus.set(hem::ui::ParamId::Ace_TagCountryTrap, 1.0f);
+    bus.set(hem::ui::ParamId::Ace_TagMaleLeadVocal, 1.0f);
+    glue.sync(bus);
+    check(std::fabs(glue.transport().bpm() - 174.0) < 1e-6,
+          "EngineGlue::sync propagates BPM to transport");
+    check(glue.transport().state() == hem::Transport::State::Playing,
+          "EngineGlue::sync honors fired TransportPlay");
+    check(glue.aceTags().tags.size() >= 2,
+          "EngineGlue::sync populates ACE tags from bus chips",
+          "got " + std::to_string(glue.aceTags().tags.size()) + " tags");
+}
+
+void gate_AudioIo_RendersNonSilentOnBeat() {
+    hem::ui::ParamBus   bus;
+    hem::ui::EngineGlue glue(48000.0);
+    glue.sync(bus);
+    // Force at least one step to trigger each lane we route in AudioIo.
+    glue.beatPattern().row(hem::midi::DrumLane::Deep808Sub ).steps[0].on = true;
+    glue.beatPattern().row(hem::midi::DrumLane::BanjoRoll   ).steps[2].on = true;
+    glue.beatPattern().row(hem::midi::DrumLane::FiddleChop  ).steps[4].on = true;
+    hem::audio::AudioIo io(48000.0, 512, glue, bus);
+    std::vector<float> out(1024 * 60, 0.0f);     // 60 blocks ~ 0.64 sec
+    for (int b = 0; b < 60; ++b) io.processBlock(nullptr, out.data() + b * 1024);
+    float peak = 0.0f;
+    for (float s : out) peak = std::max(peak, std::fabs(s));
+    check(peak > 0.0f, "AudioIo produces non-zero output when beat steps fire",
+          "peak = " + std::to_string(peak));
+    check(peak <= 1.0f, "AudioIo output clamps at 0 dBFS",
+          "peak = " + std::to_string(peak));
+    check(io.framesWritten() == 60 * 512,
+          "AudioIo frames written == 60 * 512");
+}
+
+void gate_Renderer_PaintsAllTabsNonBlank() {
+    hem::ui::ParamBus bus;
+    hem::ui::Renderer r("faceplates");
+    r.ensureAssetsLoaded();
+    hem::ui::PixelBuffer fb(hem::ui::kCanvasWidth, hem::ui::kCanvasHeight);
+    const hem::ui::Tab tabs[] = {
+        hem::ui::Tab::ArrangeRiffLab, hem::ui::Tab::ConsoleMixer,
+        hem::ui::Tab::InstrumentForge, hem::ui::Tab::BeatPianoRoll,
+        hem::ui::Tab::AceStepStudio,
+    };
+    for (hem::ui::Tab t : tabs) {
+        r.paintTab(t, bus, fb);
+        // Count non-background pixels.
+        std::size_t nonBg = 0;
+        const int sampleStep = 37;   // prime stride, ~ 3k samples
+        for (int y = 0; y < fb.height(); y += sampleStep) {
+            for (int x = 0; x < fb.width(); x += sampleStep) {
+                const auto p = fb.getPixel(x, y);
+                if (!(p.r == 0x0B && p.g == 0x0D && p.b == 0x10)) ++nonBg;
+            }
+        }
+        check(nonBg > 100,
+              "Renderer produces non-blank output for a tab",
+              "tab " + std::to_string(static_cast<int>(t)) +
+              " non-bg sampled pixels: " + std::to_string(nonBg));
+    }
+}
+
 int main() {
     std::printf("Hybrid Elite Mafia -- RiffForge Studio: forge_verification v0.2\n");
     std::printf("---------------------------------------------------------------\n");
@@ -687,6 +830,13 @@ int main() {
     gate_ControlManifest_NoOverlap();
     gate_ControlManifest_EveryParamBound();
     gate_AssetFilesExistAndValid();
+
+    gate_ParamBus_SetGetFireConsume();
+    gate_MiniPngRoundtrip();
+    gate_HitTest();
+    gate_EngineGlue_SyncsFromBus();
+    gate_AudioIo_RendersNonSilentOnBeat();
+    gate_Renderer_PaintsAllTabsNonBlank();
 
     std::printf("---------------------------------------------------------------\n");
     std::printf("Results: %d passed, %d failed\n", g_passes, g_fails);

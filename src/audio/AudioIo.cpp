@@ -1,0 +1,76 @@
+#include "audio/AudioIo.hpp"
+#include "midi/PatternForge.hpp"
+#include "ui/ControlManifest.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+namespace hem::audio {
+
+AudioIo::AudioIo(double sampleRate, std::size_t blockSize,
+                 hem::ui::EngineGlue& glue, hem::ui::ParamBus& bus)
+    : sr_(sampleRate), block_(blockSize), glue_(glue), bus_(bus) {}
+
+void AudioIo::processBlock(const float* inInterleaved, float* outInterleaved) {
+    (void)inInterleaved;    // live input path arrives with miniaudio
+    if (!outInterleaved) return;
+
+    const auto snap = glue_.audioSnapshot();
+    const float bpm = std::max(30.0f,
+                               std::min(300.0f, bus_.get(hem::ui::ParamId::SessionBpm)));
+    const double stepSec = 60.0 / static_cast<double>(bpm) / 4.0;  // 1/16
+
+    auto& bp = glue_.beatPattern();
+
+    for (std::size_t i = 0; i < block_; ++i) {
+        // Advance the beat step accumulator.
+        beatAccumSec_ += 1.0 / sr_;
+        if (beatAccumSec_ >= stepSec) {
+            beatAccumSec_ -= stepSec;
+            beatStep_ = (beatStep_ + 1) % 32;
+
+            const auto& r808    = bp.row(hem::midi::DrumLane::Deep808Sub);
+            const auto& rBanjo  = bp.row(hem::midi::DrumLane::BanjoRoll);
+            const auto& rFiddle = bp.row(hem::midi::DrumLane::FiddleChop);
+            if (r808.steps[static_cast<std::size_t>(beatStep_)].on) {
+                glue_.sub808().trigger(55.0f, snap.physSubWeight,
+                                       snap.physHarmDrive, 0.5f);
+            }
+            if (rBanjo.steps[static_cast<std::size_t>(beatStep_)].on) {
+                glue_.karplus().pluck(220.0f, snap.physHarmDrive, 0.5f,
+                                      std::max(0.25f, snap.physTension));
+            }
+            if (rFiddle.steps[static_cast<std::size_t>(beatStep_)].on) {
+                glue_.bowed().bow(330.0f, snap.physTension, 0.5f);
+            }
+        }
+
+        float mono = 0.0f;
+        mono += glue_.sub808().process();
+        mono += glue_.karplus().process();
+        mono += glue_.bowed().process();
+        mono *= 0.33f;
+
+        if (snap.trackMute)        mono = 0.0f;
+        if (snap.trackPhaseInvert) mono = -mono;
+
+        float l = mono * snap.trackFader * snap.masterGain;
+        float r = mono * snap.trackFader * snap.masterGain;
+
+        const float mid  = 0.5f * (l + r);
+        const float side = 0.5f * (l - r) * snap.stereoWidth;
+        l = mid + side;
+        r = mid - side;
+
+        l = std::clamp(l, -1.0f, 1.0f);
+        r = std::clamp(r, -1.0f, 1.0f);
+
+        outInterleaved[2 * i    ] = l;
+        outInterleaved[2 * i + 1] = r;
+    }
+
+    glue_.transport().advance(static_cast<int>(block_));
+    written_ += block_;
+}
+
+} // namespace hem::audio
