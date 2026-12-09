@@ -11,6 +11,7 @@
 #include "daw/Clip.hpp"
 
 #include "dsp/AudioToMidi.hpp"
+#include "dsp/AudioToMidiJob.hpp"
 #include "dsp/Fft.hpp"
 #include "dsp/Onset.hpp"
 #include "dsp/PhysicalModels.hpp"
@@ -55,6 +56,7 @@
 #include <cstdlib>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <numbers>
 #include <string>
 #include <thread>
@@ -820,6 +822,42 @@ void gate_SamplerLoader_WavRoundtripAndDetectRoot() {
     std::remove(path2.c_str());
 }
 
+void gate_AudioToMidiJob_FileRoundtrip() {
+    // Burst of notes: 220 Hz for 0.3 s, silence, 440 Hz for 0.3 s.
+    const int sr = 48000;
+    const int seg = static_cast<int>(sr * 0.3);
+    hem::project::WavBuffer buf;
+    buf.sampleRate  = sr;
+    buf.numChannels = 1;
+    buf.channels.assign(1, std::vector<float>());
+    auto& ch = buf.channels[0];
+    const int gap = sr / 10;
+    ch.reserve(static_cast<std::size_t>(seg * 2 + gap));
+    for (int i = 0; i < seg; ++i)
+        ch.push_back(static_cast<float>(std::sin(2.0 * 3.14159265358979 * 220.0 * i / sr)) * 0.5f);
+    for (int i = 0; i < gap; ++i) ch.push_back(0.0f);
+    for (int i = 0; i < seg; ++i)
+        ch.push_back(static_cast<float>(std::sin(2.0 * 3.14159265358979 * 440.0 * i / sr)) * 0.5f);
+
+    const std::string wav = "build/_a2m_in.wav";
+    const std::string mid = "build/_a2m_out.mid";
+    check(hem::project::writeWav(wav, buf, hem::project::WavFormat::Float32),
+          "AudioToMidiJob input WAV writes");
+
+    const bool ok = hem::dsp::extractAudioFileToMidiFile(wav, mid, 120.0);
+    check(ok, "AudioToMidiJob converts WAV -> MIDI");
+
+    // Sanity: the output file should exist and be non-empty.
+    std::ifstream f(mid, std::ios::binary | std::ios::ate);
+    std::streamsize sz = 0;
+    if (f) sz = f.tellg();
+    check(sz > 32, "AudioToMidiJob writes a non-trivial .mid file",
+          "size " + std::to_string(static_cast<long long>(sz)));
+
+    std::remove(wav.c_str());
+    std::remove(mid.c_str());
+}
+
 void gate_Renderer_PaintsAllTabsNonBlank() {
     hem::ui::ParamBus bus;
     hem::ui::Renderer r("faceplates");
@@ -890,6 +928,7 @@ int main() {
     gate_AudioIo_RendersNonSilentOnBeat();
     gate_Renderer_PaintsAllTabsNonBlank();
     gate_SamplerLoader_WavRoundtripAndDetectRoot();
+    gate_AudioToMidiJob_FileRoundtrip();
 
     std::printf("---------------------------------------------------------------\n");
     std::printf("Results: %d passed, %d failed\n", g_passes, g_fails);

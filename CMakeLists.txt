@@ -60,6 +60,7 @@ add_library(hem_core STATIC
     src/dsp/Wsola.cpp
     src/dsp/TdPsola.cpp
     src/dsp/AudioToMidi.cpp
+    src/dsp/AudioToMidiJob.cpp
     src/dsp/PhysicalModels.cpp
 
     src/midi/MidiFile.cpp
