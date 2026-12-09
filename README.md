@@ -6,6 +6,35 @@ Windows x64 DAW for **The Hybrid Elite Mafia**. C++23, CMake,
 VST3 SDK, local ACE-Step 1.5 bridge at `127.0.0.1:8001`. No cloud, no
 telemetry, no external accounts.
 
+## Download the Windows build
+
+Go to the **[Releases](../../releases)** tab and grab the most recent
+`HybridEliteMafia_RiffForgeStudio-*-win-x64.zip`. Unzip it anywhere,
+double-click `HybridEliteMafia_RiffForgeStudio.exe`. No installer. No
+dependencies to add. The ZIP ships the EXE, its MSVC runtime DLLs,
+and the `faceplates/` chassis & sprite library it draws from.
+
+Builds fire automatically on every push to `main` (Linux pre-check +
+Windows x64 MSVC Release); the GitHub Actions tab shows status.
+
+## Alpha scope
+
+- All 5 tabs paint at 1920×1080 (Arrange, Mixer, Instrument Forge,
+  Beat & Piano Roll, ACE-Step Studio).
+- Transport (Play / Stop / Pause / Rec / Loop / Metronome / Tap).
+- Multi-track Timeline: audio clips with mute / solo / pan / gain /
+  fades, bounce master WAV, export per-track stems.
+- Live input capture from the default input device (Aveek F-5A on
+  WASAPI); REC-armed takes auto-commit as a clip when STOP is hit.
+- Beat Forge country-trap engine (808 sub, banjo, slide, fiddle,
+  trap hats — no snare, no piano).
+- Project save/load with sidecar clip WAVs (`.hemproj`).
+- Buttons on the top strip (NEW / OPEN / SAVE / IMPORT / BOUNCE /
+  EXPORT) all do real work and write files.
+- Knobs are click-toggle for Alpha (drag-to-rotate lands in Beta).
+- VST3 host is NullPlugin scaffold for Alpha (real Steinberg SDK
+  lands in 1.0).
+
 ## What's in the box
 
 ```
