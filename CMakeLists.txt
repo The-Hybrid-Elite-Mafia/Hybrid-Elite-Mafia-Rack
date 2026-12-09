@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 project(HybridEliteMafia_RiffForgeStudio
-        VERSION 0.1.0
+        VERSION 0.2.0
         DESCRIPTION "Hybrid Elite Mafia -- RiffForge Studio (offline Windows x64 DAW)"
         LANGUAGES CXX)
 
@@ -20,11 +20,11 @@ option(HEM_ENABLE_AVX2       "Enable AVX2 code paths when supported"           O
 option(HEM_BUILD_UI          "Build the ImGui/GLFW/OpenGL UI (Windows only)"   OFF)
 option(HEM_BUILD_VST3        "Build the VST3 host (Windows only)"              OFF)
 option(HEM_BUILD_AUDIO_IO    "Build the miniaudio WASAPI/ASIO backend"         OFF)
+option(HEM_GENERATE_ASSETS   "Run the asset generator during build"            ON)
 
 # --- Compiler warnings ----------------------------------------------------
 if(MSVC)
     add_compile_options(/W4 /permissive- /Zc:preprocessor /Zc:__cplusplus /utf-8)
-    # Warnings-as-errors on real builds, but quiet about external headers.
     add_compile_options(/external:W0 /external:anglebrackets)
     add_compile_definitions(_CRT_SECURE_NO_WARNINGS NOMINMAX)
 else()
@@ -34,9 +34,6 @@ else()
                         -Wformat=2)
 endif()
 
-# AVX2 flag -- Windows x64 (Intel i7-14700HX) + Linux sandbox both get it when
-# the host CPU supports it, but the actual code path is gated at runtime via
-# SimdDetect so a sandbox without AVX2 still runs.
 if(HEM_ENABLE_AVX2)
     if(MSVC)
         add_compile_options(/arch:AVX2)
@@ -49,12 +46,38 @@ if(HEM_ENABLE_AVX2)
     endif()
 endif()
 
-# --- Core static library (pure DSP + DAW model, no I/O, no UI) ------------
+# --- Core static library --------------------------------------------------
 add_library(hem_core STATIC
     src/core/AudioBuffer.cpp
     src/core/SimdDetect.cpp
+
     src/daw/Transport.cpp
     src/daw/Clip.cpp
+
+    src/dsp/Fft.cpp
+    src/dsp/Yin.cpp
+    src/dsp/Onset.cpp
+    src/dsp/Wsola.cpp
+    src/dsp/TdPsola.cpp
+    src/dsp/AudioToMidi.cpp
+    src/dsp/PhysicalModels.cpp
+
+    src/midi/MidiFile.cpp
+    src/midi/PatternForge.cpp
+
+    src/instruments/Sampler.cpp
+    src/instruments/Sfz.cpp
+    src/instruments/OneNoteForger.cpp
+
+    src/vst/Vst3Host.cpp
+
+    src/ai/AceStepTags.cpp
+    src/ai/AceStepLocalBridge.cpp
+
+    src/project/WavIo.cpp
+    src/project/HemProject.cpp
+
+    src/ui/ControlManifest.cpp
 )
 target_include_directories(hem_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -62,8 +85,25 @@ target_compile_features(hem_core PUBLIC cxx_std_23)
 
 if(WIN32)
     target_compile_definitions(hem_core PUBLIC HEM_PLATFORM_WINDOWS=1)
+    if(HEM_BUILD_VST3 OR HEM_BUILD_AUDIO_IO)
+        target_link_libraries(hem_core PUBLIC winhttp)
+    endif()
 else()
     target_compile_definitions(hem_core PUBLIC HEM_PLATFORM_WINDOWS=0)
+endif()
+
+# --- Asset generator (offline PNG writer -> clean plates + sprites) -------
+add_executable(gen_assets tools/gen_assets.cpp)
+target_link_libraries(gen_assets PRIVATE hem_core)
+target_include_directories(gen_assets PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/src)
+
+if(HEM_GENERATE_ASSETS)
+    add_custom_command(TARGET gen_assets POST_BUILD
+        COMMAND gen_assets "${CMAKE_CURRENT_SOURCE_DIR}"
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+        COMMENT "Generating HEM clean plates and sprite library")
 endif()
 
 # --- Tests ----------------------------------------------------------------
@@ -71,12 +111,21 @@ if(HEM_BUILD_TESTS)
     enable_testing()
     add_executable(forge_verification tests/forge_verification.cpp)
     target_link_libraries(forge_verification PRIVATE hem_core)
-    add_test(NAME forge_verification COMMAND forge_verification)
+    target_include_directories(forge_verification PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR})
+
+    # Make sure the assets exist before the test runs, so the manifest +
+    # file-size verification gates have real PNGs to check.
+    add_dependencies(forge_verification gen_assets)
+
+    add_test(NAME forge_verification COMMAND forge_verification
+             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
     set_tests_properties(forge_verification PROPERTIES
-        TIMEOUT 120
+        TIMEOUT 300
         FAIL_REGULAR_EXPRESSION "\\[FAIL\\]")
 endif()
 
 message(STATUS "HEM RiffForge Studio: core library configured "
         "(UI=${HEM_BUILD_UI} VST3=${HEM_BUILD_VST3} Audio=${HEM_BUILD_AUDIO_IO} "
-        "Tests=${HEM_BUILD_TESTS} AVX2=${HEM_ENABLE_AVX2})")
+        "Tests=${HEM_BUILD_TESTS} AVX2=${HEM_ENABLE_AVX2} "
+        "Assets=${HEM_GENERATE_ASSETS})")

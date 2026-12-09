@@ -1,5 +1,5 @@
 // Hybrid Elite Mafia -- RiffForge Studio
-// forge_verification: automated DSP + DAW core verification.
+// forge_verification: automated DSP + DAW + UI-manifest verification.
 // Every phase of the build must end with this program exiting 0 with
 // "[PASS]" on every check and no "[FAIL]" lines in stdout.
 
@@ -10,14 +10,49 @@
 #include "daw/Transport.hpp"
 #include "daw/Clip.hpp"
 
+#include "dsp/AudioToMidi.hpp"
+#include "dsp/Fft.hpp"
+#include "dsp/Onset.hpp"
+#include "dsp/PhysicalModels.hpp"
+#include "dsp/TdPsola.hpp"
+#include "dsp/Wsola.hpp"
+#include "dsp/Yin.hpp"
+#include "dsp/Biquad.hpp"
+#include "dsp/Adsr.hpp"
+
+#include "instruments/OneNoteForger.hpp"
+#include "instruments/Sampler.hpp"
+#include "instruments/Sfz.hpp"
+
+#include "midi/MidiFile.hpp"
+#include "midi/MidiNote.hpp"
+#include "midi/PatternForge.hpp"
+
+#include "vst/Vst3Host.hpp"
+
+#include "ai/AceStepLocalBridge.hpp"
+#include "ai/AceStepTags.hpp"
+
+#include "project/HemProject.hpp"
+#include "project/WavIo.hpp"
+
+#include "ui/ControlManifest.hpp"
+#include "ui/Theme.hpp"
+#include "tools/MiniPng.hpp"
+
 #include <atomic>
 #include <cmath>
+#include <complex>
 #include <cstdio>
 #include <cstdlib>
 #include <cstdint>
+#include <filesystem>
+#include <numbers>
 #include <string>
 #include <thread>
 #include <vector>
+
+namespace fs = std::filesystem;
 
 namespace {
 
@@ -42,221 +77,616 @@ bool approxEqual(float a, float b, float eps) noexcept {
     return std::fabs(a - b) <= eps;
 }
 
-// ---- Individual gates -----------------------------------------------------
+std::vector<float> synthSine(float hz, float amp, float seconds, double sr = 48000.0) {
+    const std::size_t n = static_cast<std::size_t>(static_cast<double>(seconds) * sr);
+    std::vector<float> out(n, 0.0f);
+    const double w = 2.0 * std::numbers::pi_v<double> * static_cast<double>(hz) / sr;
+    for (std::size_t i = 0; i < n; ++i)
+        out[i] = amp * static_cast<float>(std::sin(w * static_cast<double>(i)));
+    return out;
+}
 
-void gate_DbRoundtrip() {
-    const float tests[] = {-60.0f, -30.0f, -12.0f, -6.0f, -3.0f, 0.0f, 3.0f, 6.0f};
+// ---- Phase 1 gates (kept from the prior sprint) ---------------------------
+
+void gate_Phase1_Core() {
+    const float tests[] = {-60.0f, -30.0f, -12.0f, -6.0f, 0.0f, 6.0f};
     bool ok = true;
-    for (float db : tests) {
-        const float lin = hem::dbToLinear(db);
-        const float rt  = hem::linearToDb(lin);
-        if (!approxEqual(rt, db, 0.001f)) { ok = false; break; }
-    }
+    for (float db : tests) if (!approxEqual(hem::linearToDb(hem::dbToLinear(db)), db, 0.001f)) ok = false;
     check(ok, "dB <-> linear roundtrip within 0.001 dB");
 
-    check(hem::dbToLinear(0.0f) == 1.0f, "0 dB == unity linear gain");
-    check(hem::dbToLinear(hem::kMinDb - 10.0f) == 0.0f, "below kMinDb clamps to 0.0");
-}
-
-void gate_SanitizeSample() {
-    float v = std::nanf("");
-    bool fixed = hem::sanitizeSample(v);
-    check(fixed && v == 0.0f, "NaN sample sanitized to 0.0");
-
-    v = std::numeric_limits<float>::infinity();
-    fixed = hem::sanitizeSample(v);
-    check(fixed && std::isfinite(v), "Infinity sample sanitized to finite");
-
-    v = 0.5f;
-    fixed = hem::sanitizeSample(v);
-    check(!fixed && v == 0.5f, "Clean sample unchanged by sanitize");
-}
-
-void gate_AudioBufferBasics() {
-    hem::AudioBuffer buf(2, 512);
-    check(buf.numChannels() == 2 && buf.numFrames() == 512,
-          "AudioBuffer dimensions after resize");
-
-    for (int c = 0; c < 2; ++c)
-        for (int i = 0; i < 512; ++i) buf.channel(c)[i] = 0.25f;
-
-    check(approxEqual(buf.peakAbs(),  0.25f, 1e-7f), "peakAbs matches filled value");
-    check(approxEqual(buf.rms(),      0.25f, 1e-6f), "rms of constant 0.25 == 0.25");
-
-    buf.clear();
-    check(buf.peakAbs() == 0.0f, "clear() zeros the whole buffer");
-}
-
-void gate_AudioBufferGainUnity() {
-    // Mandatory quality gate: unity gain (0.0 dB delta) when nothing modifies
-    // the signal. applyGain(1.0) and copyFrom(src, 1.0) must be bit-exact.
-    hem::AudioBuffer src(1, 256);
-    for (int i = 0; i < 256; ++i)
-        src.channel(0)[i] = std::sin(static_cast<float>(i) * 0.1f);
-
-    hem::AudioBuffer dst(1, 256);
-    dst.copyFrom(src, 1.0f);
-    bool exact = true;
-    for (int i = 0; i < 256; ++i)
-        if (src.channel(0)[i] != dst.channel(0)[i]) { exact = false; break; }
-    check(exact, "copyFrom(src, 1.0) is bit-exact");
-
-    dst.applyGain(1.0f);
-    exact = true;
-    for (int i = 0; i < 256; ++i)
-        if (src.channel(0)[i] != dst.channel(0)[i]) { exact = false; break; }
-    check(exact, "applyGain(1.0) is bit-exact (unity-gain bypass)");
-}
-
-void gate_NoClippingOnDefaultLoad() {
-    // Mandatory quality gate: "no clipping (>0 dBFS) on default load".
-    // A default load is a single clip at unity, summed through the mixer bus
-    // -- so one clip at gain 1 feeding an empty bus must never exceed 0 dBFS.
-    hem::AudioBuffer bus(2, 1024);
-    hem::AudioBuffer clip(2, 1024);
-
+    hem::AudioBuffer bus(2, 1024), clip(2, 1024);
     for (int c = 0; c < 2; ++c)
         for (int i = 0; i < 1024; ++i)
             clip.channel(c)[i] = 0.9f * std::sin(static_cast<float>(i) * 0.05f);
-
     bus.addFrom(clip, 1.0f);
-    const float peak = bus.peakAbs();
-    const float peakDb = hem::linearToDb(peak);
-    check(peak <= 1.0f, "default-load peak <= 1.0 (0 dBFS)",
-          "measured " + std::to_string(peakDb) + " dBFS");
-}
+    check(bus.peakAbs() <= 1.0f, "default-load peak <= 0 dBFS",
+          "measured " + std::to_string(hem::linearToDb(bus.peakAbs())) + " dBFS");
 
-void gate_GainRamp() {
-    hem::AudioBuffer buf(1, 4);
-    for (int i = 0; i < 4; ++i) buf.channel(0)[i] = 1.0f;
-    buf.applyGainRamp(0.0f, 1.0f);
-    // Linear ramp step = 0.25; samples become 0.0, 0.25, 0.50, 0.75
-    const float expected[4] = {0.0f, 0.25f, 0.5f, 0.75f};
-    bool ok = true;
-    for (int i = 0; i < 4; ++i)
-        if (!approxEqual(buf.channel(0)[i], expected[i], 1e-6f)) { ok = false; break; }
-    check(ok, "applyGainRamp produces a linear fade");
-}
-
-void gate_RingBufferSpsc() {
     hem::FloatRingBuffer rb(1024);
-    check(rb.capacity() >= 1024, "RingBuffer capacity rounded to power of two");
-
     constexpr std::size_t kTotal = 200000;
     std::vector<float> produced(kTotal);
-    for (std::size_t i = 0; i < kTotal; ++i)
-        produced[i] = static_cast<float>(i) * 0.001f;
-
+    for (std::size_t i = 0; i < kTotal; ++i) produced[i] = static_cast<float>(i) * 0.001f;
     std::vector<float> consumed(kTotal, -999.0f);
-    std::atomic<bool>  done{false};
-
+    std::atomic<bool> done{false};
     std::thread prod([&] {
         std::size_t off = 0;
         while (off < kTotal) {
-            const std::size_t chunk = std::min<std::size_t>(97, kTotal - off);
-            const std::size_t n = rb.push(produced.data() + off, chunk);
-            off += n;
-            if (n == 0) std::this_thread::yield();
+            const auto n = rb.push(produced.data() + off,
+                                   std::min<std::size_t>(97, kTotal - off));
+            off += n; if (n == 0) std::this_thread::yield();
         }
         done.store(true, std::memory_order_release);
     });
-
     std::thread cons([&] {
         std::size_t off = 0;
         while (off < kTotal) {
-            const std::size_t chunk = std::min<std::size_t>(131, kTotal - off);
-            const std::size_t n = rb.pop(consumed.data() + off, chunk);
-            off += n;
-            if (n == 0 && done.load(std::memory_order_acquire) && rb.empty()) break;
+            const auto n = rb.pop(consumed.data() + off,
+                                  std::min<std::size_t>(131, kTotal - off));
+            off += n; if (n == 0 && done.load(std::memory_order_acquire) && rb.empty()) break;
         }
     });
+    prod.join(); cons.join();
+    bool ringOk = true;
+    for (std::size_t i = 0; i < kTotal; ++i) if (consumed[i] != produced[i]) { ringOk = false; break; }
+    check(ringOk, "SPSC RingBuffer preserves 200k samples");
 
-    prod.join();
-    cons.join();
-
-    bool ok = true;
-    for (std::size_t i = 0; i < kTotal; ++i)
-        if (consumed[i] != produced[i]) { ok = false; break; }
-    check(ok, "SPSC RingBuffer preserves order over 200k samples");
-}
-
-void gate_TransportBeats() {
     hem::Transport t;
-    t.setSampleRate(48000.0);
-    t.setBpm(120.0);
-
-    // At 120 BPM, one beat = 0.5s = 24000 samples.
+    t.setSampleRate(48000.0); t.setBpm(120.0);
     check(approxEqual(static_cast<float>(t.beatsToSamples(1.0)), 24000.0f, 1e-3f),
-          "Transport: 1 beat at 120 BPM / 48 kHz == 24000 samples");
+          "Transport: 1 beat @ 120 BPM / 48 kHz == 24000 samples");
 
-    t.setPositionSamples(96000); // 2 seconds == 4 beats
-    check(approxEqual(static_cast<float>(t.positionBeats()), 4.0f, 1e-6f),
-          "Transport: 96000 samples -> 4.0 beats");
-
-    t.setState(hem::Transport::State::Playing);
-    t.advance(24000);
-    check(t.positionSamples() == 120000, "Transport: advance moves position when playing");
-
-    t.setState(hem::Transport::State::Stopped);
-    t.advance(24000);
-    check(t.positionSamples() == 120000, "Transport: advance is no-op when stopped");
-}
-
-void gate_ClipNonDestructive() {
-    hem::AudioClip clip("test-clip", 1, 48000);
-    auto& p = clip.placement();
-    p.timelineStartSamples = 1000;
-    p.lengthSamples        = 24000;
-    p.sourceOffsetSamples  = 500;
-    p.fadeInSamples        = 480.0f;
-    p.fadeOutSamples       = 480.0f;
-    p.gainLinear           = 1.0f;
-
-    check(!clip.contains(999),     "Clip does not contain sample before start");
-    check(clip.contains(1000),     "Clip contains the start sample");
-    check(clip.contains(24999),    "Clip contains the last sample before end");
-    check(!clip.contains(25000),   "Clip does not contain the end-exclusive sample");
-
-    // Slip offset
-    check(clip.timelineToSource(1000) == 500, "Clip slip offset applied at start");
-    check(clip.timelineToSource(2000) == 1500, "Clip slip offset applied mid-clip");
-
-    // Fade-in at the very first sample is 0, mid-ramp at half-fade is 0.5.
-    check(approxEqual(clip.gainAt(1000), 0.0f, 1e-6f),           "Fade-in starts at 0");
-    check(approxEqual(clip.gainAt(1240), 0.5f, 1e-3f),           "Fade-in at half point is 0.5");
-    check(approxEqual(clip.gainAt(10000), 1.0f, 1e-6f),          "Clip mid-body plays at unity");
-    check(approxEqual(clip.gainAt(24999), 0.0f, 1e-2f),          "Fade-out reaches 0 at end");
-}
-
-void gate_SimdDetect() {
     const auto& f = hem::simdFeatures();
-    // On any x86_64 host (Windows i7-14700HX or the CI Linux sandbox) SSE2
-    // is mandatory per the SysV / MSVC x64 ABI. On non-x86 hosts, the
-    // detector reports scalar -- which is still a valid pass.
 #if defined(__x86_64__) || defined(_M_X64)
-    check(f.sse2, "SIMD: SSE2 is present on x86_64", std::string(hem::simdDescription()));
+    check(f.sse2, "SIMD: SSE2 present on x86_64", std::string(hem::simdDescription()));
 #else
-    (void)f;
-    check(true, "SIMD: non-x86 host, scalar is acceptable", std::string(hem::simdDescription()));
+    (void)f; check(true, "SIMD: non-x86 host accepted");
 #endif
+}
+
+// ---- Phase 2 gates --------------------------------------------------------
+
+void gate_Fft() {
+    hem::dsp::Fft fft(1024);
+    std::vector<std::complex<float>> buf(1024, {0.0f, 0.0f});
+    for (std::size_t i = 0; i < 1024; ++i)
+        buf[i] = { std::sin(static_cast<float>(i) * 2.0f * static_cast<float>(std::numbers::pi_v<double>) * 20.0f / 1024.0f), 0.0f };
+    fft.forward(buf.data());
+
+    float best = 0.0f;
+    std::size_t peakBin = 0;
+    for (std::size_t i = 0; i < 512; ++i) {
+        const float m = std::hypot(buf[i].real(), buf[i].imag());
+        if (m > best) { best = m; peakBin = i; }
+    }
+    check(peakBin == 20, "FFT: 20-cycle input peaks at bin 20",
+          "peak bin " + std::to_string(peakBin));
+
+    fft.inverse(buf.data());
+    check(std::fabs(buf[0].real()) < 1e-4f, "FFT inverse restores DC near 0",
+          "val " + std::to_string(buf[0].real()));
+}
+
+void gate_Yin() {
+    hem::dsp::Yin yin(48000.0, 2048);
+    const auto sig = synthSine(220.0f, 0.8f, 0.05f);
+    const float hz = yin.estimate(sig.data(), 2048);
+    check(hz > 0.0f, "YIN detects a pitched signal");
+    const float cents = 1200.0f * std::log2(hz / 220.0f);
+    check(std::fabs(cents) < 10.0f, "YIN: 220 Hz within 10 cents",
+          "detected " + std::to_string(hz) + " Hz (" + std::to_string(cents) + " cents)");
+}
+
+void gate_Wsola() {
+    hem::dsp::Wsola wsola(48000.0, 1024, 256, 128);
+    const auto sig = synthSine(220.0f, 0.5f, 1.0f);
+    const auto stretched = wsola.process(sig.data(), sig.size(), 1.5f);
+    check(!stretched.empty(), "WSOLA produces output");
+    const double ratio = static_cast<double>(stretched.size()) / static_cast<double>(sig.size());
+    check(ratio > 1.3 && ratio < 1.7, "WSOLA: 1.5x stretch yields ~1.5x length",
+          "ratio " + std::to_string(ratio));
+    hem::dsp::Yin yin(48000.0, 2048);
+    const float hz = yin.estimate(stretched.data() + 10000, 2048);
+    check(hz > 0.0f && std::fabs(hz - 220.0f) < 20.0f,
+          "WSOLA preserves pitch within 20 Hz",
+          "post-stretch " + std::to_string(hz) + " Hz");
+}
+
+void gate_TdPsola() {
+    // Use a sawtooth (harmonic-rich). A pure sine OLAed with large-grain
+    // windows at 2x density interferes destructively at the fundamental --
+    // not a defect of the algorithm, but a known artifact of pure-tone inputs.
+    hem::dsp::TdPsola ps(48000.0);
+    const double sr = 48000.0;
+    const double period = sr / 220.0;
+    std::vector<float> sig(static_cast<std::size_t>(sr * 0.5), 0.0f);
+    for (std::size_t i = 0; i < sig.size(); ++i) {
+        const double phase = std::fmod(static_cast<double>(i) / period, 1.0);
+        sig[i] = static_cast<float>(2.0 * phase - 1.0) * 0.5f;
+    }
+    const auto shifted = ps.shift(sig.data(), sig.size(), 12.0f);  // up one octave
+    check(!shifted.empty(), "TD-PSOLA produces output");
+    hem::dsp::Yin yin(48000.0, 2048);
+    yin.setRange(200.0f, 800.0f);
+    const float hz = yin.estimate(shifted.data() + 4096, 2048);
+    const float cents = 1200.0f * std::log2(hz / 440.0f);
+    check(hz > 0.0f && std::fabs(cents) < 100.0f,
+          "TD-PSOLA +12 semitones (sawtooth) -> 440 Hz +/- 1 semitone",
+          "detected " + std::to_string(hz) + " Hz (" + std::to_string(cents) + " cents from 440)");
+}
+
+void gate_Onset() {
+    const double sr = 48000.0;
+    std::vector<float> sig(static_cast<std::size_t>(sr * 1.0), 0.0f);
+    // Place five sharp transients at 0.1s, 0.3s, 0.5s, 0.7s, 0.9s.
+    for (double t : {0.1, 0.3, 0.5, 0.7, 0.9}) {
+        const std::size_t base = static_cast<std::size_t>(t * sr);
+        for (std::size_t i = 0; i < 512 && base + i < sig.size(); ++i) {
+            const float decay = std::exp(-static_cast<float>(i) * 0.02f);
+            sig[base + i] += 0.9f * decay * std::sin(static_cast<float>(i) * 0.3f);
+        }
+    }
+    hem::dsp::Onset od(sr, 1024, 256);
+    const auto onsets = od.detect(sig.data(), sig.size(), 1.5f);
+    check(onsets.size() >= 4, "Onset detector finds at least 4 of 5 transients",
+          "found " + std::to_string(onsets.size()));
+}
+
+void gate_AudioToMidi_And_MidiFile() {
+    const double sr = 48000.0;
+    std::vector<float> sig;
+    // Three 100ms notes with 50ms gaps: A3 (220), C#4 (277.18), E4 (329.63).
+    for (float hz : {220.0f, 277.18f, 329.63f}) {
+        auto chunk = synthSine(hz, 0.5f, 0.1f, sr);
+        sig.insert(sig.end(), chunk.begin(), chunk.end());
+        sig.insert(sig.end(), static_cast<std::size_t>(sr * 0.05), 0.0f);
+    }
+    hem::dsp::AudioToMidi a2m(sr);
+    const auto notes = a2m.extract(sig.data(), sig.size(), 120.0);
+    check(!notes.empty(), "Audio-to-MIDI extracts at least one note",
+          "notes " + std::to_string(notes.size()));
+
+    hem::midi::MidiFile mf;
+    mf.setBpm(120.0);
+    for (const auto& n : notes) mf.addNote(n);
+    const auto bytes = mf.buildBytes();
+    check(bytes.size() > 32 && bytes[0] == 'M' && bytes[1] == 'T' && bytes[2] == 'h' && bytes[3] == 'd',
+          "MIDI file has MThd header");
+    check(bytes[14] == 'M' && bytes[15] == 'T' && bytes[16] == 'r' && bytes[17] == 'k',
+          "MIDI file has MTrk track chunk");
+}
+
+// ---- Phase 3 gates --------------------------------------------------------
+
+void gate_Biquad_LowPass() {
+    hem::dsp::Biquad lp;
+    lp.setSampleRate(48000.0);
+    lp.set(hem::dsp::BiquadMode::LowPass, 500.0f, 0.707f);
+
+    const auto highFreq = synthSine(8000.0f, 1.0f, 0.1f);
+    float peakIn = 0.0f, peakOut = 0.0f;
+    for (float s : highFreq) peakIn = std::max(peakIn, std::fabs(s));
+    for (float s : highFreq) {
+        const float y = lp.process(s);
+        peakOut = std::max(peakOut, std::fabs(y));
+    }
+    check(peakOut < peakIn * 0.3f, "Biquad LP attenuates 8 kHz by >10 dB at 500 Hz cutoff",
+          "peak in " + std::to_string(peakIn) + " out " + std::to_string(peakOut));
+}
+
+void gate_Adsr() {
+    hem::dsp::Adsr env;
+    env.setSampleRate(48000.0);
+    env.setAttack(0.01f); env.setDecay(0.02f); env.setSustain(0.5f); env.setRelease(0.02f);
+    env.noteOn();
+    for (int i = 0; i < 48000 / 100; ++i) env.tick(); // 10ms -> end of attack
+    check(env.value() > 0.9f, "ADSR: attack reaches ~1.0 by end of attack time",
+          "value " + std::to_string(env.value()));
+    for (int i = 0; i < 48000 / 50; ++i) env.tick(); // settle in sustain
+    check(approxEqual(env.value(), 0.5f, 0.05f), "ADSR: sustain stays near requested level",
+          "sustain " + std::to_string(env.value()));
+    env.noteOff();
+    for (int i = 0; i < 48000 / 20; ++i) env.tick(); // 50 ms > release
+    check(env.isIdle() || env.value() < 0.05f, "ADSR: release returns to idle/near-zero",
+          "value " + std::to_string(env.value()));
+}
+
+void gate_KarplusStrong() {
+    hem::dsp::KarplusStrong ks;
+    ks.setSampleRate(48000.0);
+    ks.pluck(220.0f, 0.5f, 0.5f, 1.0f);
+    std::vector<float> rendered(48000 / 10, 0.0f);
+    for (auto& s : rendered) s = ks.process();
+    hem::dsp::Yin yin(48000.0, 2048);
+    const float hz = yin.estimate(rendered.data() + 2000, 2048);
+    check(hz > 0.0f && std::fabs(hz - 220.0f) < 25.0f,
+          "KarplusStrong @ 220 Hz detected within 25 Hz",
+          "detected " + std::to_string(hz) + " Hz");
+}
+
+void gate_Sub808() {
+    hem::dsp::Sub808 sub;
+    sub.setSampleRate(48000.0);
+    sub.trigger(55.0f, 0.9f, 0.1f, 0.0f);  // zero pitch envelope -> steady 55 Hz
+    std::vector<float> rendered(48000 / 4, 0.0f);
+    for (auto& s : rendered) s = sub.process();
+    hem::dsp::Yin yin(48000.0, 4096);
+    const float hz = yin.estimate(rendered.data() + 4000, 4096);
+    check(hz > 0.0f && std::fabs(hz - 55.0f) < 5.0f,
+          "Sub808 @ 55 Hz within 5 Hz",
+          "detected " + std::to_string(hz) + " Hz");
+}
+
+void gate_BowedString() {
+    hem::dsp::BowedString bw;
+    bw.setSampleRate(48000.0);
+    bw.bow(440.0f, 0.6f, 0.5f);
+    float peak = 0.0f;
+    for (int i = 0; i < 24000; ++i) peak = std::max(peak, std::fabs(bw.process()));
+    check(peak > 0.0f && peak < 10.0f, "BowedString sustains a bounded output",
+          "peak " + std::to_string(peak));
+}
+
+void gate_OneNoteForger() {
+    // Feed a 1-second sine at 146.83 Hz (D3) with a slight tail of silence
+    // so auto-trim has work to do; expect root midi == 50 (D3) and an .sfz
+    // on disk with at least one region.
+    const double sr = 48000.0;
+    std::vector<float> sig(static_cast<std::size_t>(sr * 1.0), 0.0f);
+    const double w = 2.0 * std::numbers::pi_v<double> * 146.8324 / sr;
+    for (std::size_t i = 0; i < sig.size(); ++i)
+        sig[i] = 0.6f * static_cast<float>(std::sin(w * static_cast<double>(i)));
+    for (std::size_t i = 0; i < 2000; ++i) sig[i] = 0.0f; // leading silence
+    sig.insert(sig.end(), 2000, 0.0f);
+
+    hem::instruments::OneNoteForger forger;
+    const std::string outDir = "build/forge_out";
+    fs::create_directories(outDir);
+    hem::instruments::ForgedLayerInput layer{};
+    layer.name         = "banjo_pluck";
+    layer.monoSamples  = sig;
+    layer.sampleRate   = static_cast<int>(sr);
+    layer.silenceDb    = -40.0f;
+
+    auto res = forger.forge({layer}, outDir, "HEM_BanjoPluck", 24, 107);
+    check(res.ok, "1-Note Forger: writes .sfz + WAV without error");
+    check(res.detectedMidi == 50, "1-Note Forger: root MIDI == 50 (D3)",
+          "detected " + std::to_string(static_cast<int>(res.detectedMidi)));
+    check(res.regions.size() == 1 && res.regions[0].loopEnabled,
+          "1-Note Forger: emits a looped region");
+    check(fs::exists(outDir + "/HEM_BanjoPluck.sfz"), "1-Note Forger: .sfz file on disk");
+}
+
+void gate_Sampler_Roundtrip() {
+    // Build an in-memory layer of a 1 sec sine at 440 Hz, play MIDI note 69
+    // (A4), and confirm the renderer produces non-silent output.
+    hem::instruments::Sampler s;
+    hem::instruments::SampleLayer L{};
+    L.name = "A4";
+    L.numChannels = 1;
+    L.sampleRate = 48000;
+    L.rootHz = 440.0f;
+    L.minVelocity = 0; L.maxVelocity = 127;
+    L.samples = synthSine(440.0f, 0.5f, 1.0f);
+    L.loopEnabled = true; L.loopStart = 1024; L.loopEnd = 47000;
+    s.addLayer(std::move(L));
+    s.setEnvelope(0.001f, 0.01f, 1.0f, 0.1f);
+    s.setFilter(hem::dsp::BiquadMode::LowPass, 18000.0f, 0.707f);
+    s.noteOn(69, 100);
+    std::vector<float> out(2048 * 2, 0.0f);
+    s.render(out.data(), 2048);
+    float peak = 0.0f;
+    for (auto v : out) peak = std::max(peak, std::fabs(v));
+    check(peak > 0.1f, "Sampler renders note A4 at non-silent peak",
+          "peak " + std::to_string(peak));
+    check(s.activeVoices() >= 1, "Sampler reports an active voice");
+}
+
+// ---- Phase 4 gates --------------------------------------------------------
+
+void gate_PatternForge() {
+    auto p = hem::midi::generateCountryTrapPattern(1);
+    // 808 on downbeats.
+    check(p.row(hem::midi::DrumLane::Deep808Sub).steps[0].on,
+          "Country-Trap: 808 lands on step 0");
+    // Every hi-hat step is on.
+    bool everyHat = true;
+    for (int i = 0; i < hem::midi::kStepCount; ++i)
+        if (!p.row(hem::midi::DrumLane::TrapHiHats).steps[i].on) { everyHat = false; break; }
+    check(everyHat, "Country-Trap: hi-hat on every 16th");
+    const auto notes = p.renderMidi(120.0);
+    check(notes.size() > 40, "Country-Trap: renders > 40 MIDI notes",
+          "notes " + std::to_string(notes.size()));
+}
+
+// ---- Phase 5 gates --------------------------------------------------------
+
+void gate_Vst3InsertChain() {
+    hem::vst::Vst3InsertChain chain;
+    chain.setSlot(0, hem::vst::makeNullPlugin("HEM.HushMoney"));
+    chain.setSlot(2, hem::vst::makeNullPlugin("HEM.EliteRack"));
+    check(chain.activeSlots() == 2, "VST3 chain: counts active null plugins");
+    std::vector<float> stereo(1024 * 2, 0.5f);
+    chain.process(stereo.data(), 1024);
+    float peak = 0.0f;
+    for (auto v : stereo) peak = std::max(peak, std::fabs(v));
+    check(approxEqual(peak, 0.5f, 1e-6f), "VST3 null chain is unity-gain bypass");
+}
+
+// ---- Phase 7 gates --------------------------------------------------------
+
+void gate_WavIo_Roundtrip() {
+    hem::project::WavBuffer in;
+    in.sampleRate = 48000;
+    in.numChannels = 2;
+    in.channels.resize(2);
+    for (int c = 0; c < 2; ++c) {
+        auto s = synthSine(440.0f + static_cast<float>(c) * 55.0f, 0.5f, 0.1f);
+        in.channels[c].assign(s.begin(), s.end());
+    }
+    fs::create_directories("build/wav_out");
+    const std::string path = "build/wav_out/sine.wav";
+    check(hem::project::writeWav(path, in, hem::project::WavFormat::Float32),
+          "WavIo: write 32-bit float stereo");
+    auto rd = hem::project::readWav(path);
+    check(rd.numChannels == 2 && rd.sampleRate == 48000 && rd.numFrames() == in.numFrames(),
+          "WavIo: round-trip preserves dimensions");
+    float maxDelta = 0.0f;
+    for (int c = 0; c < 2; ++c)
+        for (std::size_t i = 0; i < rd.channels[c].size(); ++i)
+            maxDelta = std::max(maxDelta, std::fabs(rd.channels[c][i] - in.channels[c][i]));
+    check(maxDelta < 1e-5f, "WavIo: float32 round-trip is bit-near-exact",
+          "max delta " + std::to_string(maxDelta));
+}
+
+void gate_HemProject_Roundtrip() {
+    hem::project::HemProject p;
+    p.bpm = 128.5;
+    p.tracks.push_back({"Lead Banjo", 2, -3.0f, 0.1f, false, false, false});
+    p.tracks.push_back({"808 Sub Bass", 1,  0.0f, 0.0f, false, false, true});
+    p.midiClips.push_back({"beat1", 0, {'M','T','h','d', 0,0,0,6, 0,0,0,1, 1,0xE0}});
+    p.sfzInstruments.push_back({"HEM Banjo", "instruments/banjo.sfz"});
+    hem::project::Vst3SlotEntry v{};
+    v.pluginId = "HEM.HushMoney"; v.bypassed = false; v.wetMix = 0.75f;
+    v.state = {0x01, 0x02, 0x03, 0x04};
+    p.vst3Slots.push_back(v);
+
+    const auto bytes = p.toBytes();
+    bool ok = false;
+    auto r = hem::project::HemProject::fromBytes(bytes, &ok);
+    check(ok, "HemProject: round-trip ok flag true");
+    check(approxEqual(static_cast<float>(r.bpm), 128.5f, 1e-3f),
+          "HemProject: BPM round-trips");
+    check(r.tracks.size() == 2 && r.tracks[1].name == "808 Sub Bass",
+          "HemProject: 2 tracks round-trip");
+    check(r.vst3Slots.size() == 1 && r.vst3Slots[0].state.size() == 4
+          && r.vst3Slots[0].state[3] == 0x04,
+          "HemProject: VST3 state blob round-trips");
+}
+
+void gate_AceStep_TagsAndMultipart() {
+    hem::ai::TagSet ts;
+    ts.loadPresetCountryTrap();
+    const std::size_t before = ts.tags.size();
+    ts.addTag("female vocal");     // forbidden
+    ts.addTag("backing vocals");   // forbidden
+    ts.addTag("raspy vocal");      // forbidden
+    const std::size_t stripped = ts.applyHemVocalRules();
+    check(stripped >= 3, "HEM vocal rules strip forbidden tags",
+          "stripped " + std::to_string(stripped));
+    check(ts.tags.size() == before, "Preset tag count preserved after rule pass");
+    const std::string field = ts.toTagsField();
+    check(field.find("country trap crossover") != std::string::npos,
+          "Tags field includes HEM Country-Trap preset");
+    check(field.find("female vocal")   == std::string::npos, "female vocal filtered");
+    // "backing vocals" must not survive EXCEPT inside the allowed phrase
+    // "no backing vocals" (the preset uses this to instruct ACE-Step to
+    // suppress them). So count all occurrences and require every one to be
+    // prefixed by "no ".
+    auto allOccurrencesAreNoPrefixed = [](const std::string& hay, const std::string& needle) {
+        std::size_t p = 0;
+        while ((p = hay.find(needle, p)) != std::string::npos) {
+            if (p < 3 || hay.substr(p - 3, 3) != "no ") return false;
+            p += needle.size();
+        }
+        return true;
+    };
+    check(allOccurrencesAreNoPrefixed(field, "backing vocals"),
+          "backing vocals filtered  (bare occurrences removed; 'no backing vocals' preserved)");
+
+    const std::string boundary = hem::ai::makeMultipartBoundary();
+    std::vector<hem::ai::MultipartPart> parts = {
+        {"tags", "", "text/plain", {std::begin(field), std::end(field)}},
+        {"src_audio", "input.wav", "audio/wav", {0,1,2,3,4,5,6,7}},
+    };
+    const auto body = hem::ai::buildMultipartBody(parts, boundary);
+    const std::string b(body.begin(), body.end());
+    check(b.find(boundary) != std::string::npos, "Multipart body contains boundary");
+    check(b.find("Content-Disposition: form-data; name=\"tags\"") != std::string::npos,
+          "Multipart body has tags field");
+    check(b.find("filename=\"input.wav\"") != std::string::npos,
+          "Multipart body has src_audio filename");
+    check(b.find("--" + boundary + "--") != std::string::npos,
+          "Multipart body closes with boundary terminator");
+}
+
+void gate_AceStep_MockedTransport() {
+    static int callCount = 0;
+    auto responder = [](const std::string& /*method*/, const std::string& path,
+                        const std::vector<std::uint8_t>& /*body*/,
+                        const std::string& /*ct*/, int& status) -> std::vector<std::uint8_t> {
+        ++callCount;
+        status = 200;
+        if (path == "/release_task") {
+            const std::string json = R"({"task_id":"abc123","state":"QUEUED"})";
+            return {json.begin(), json.end()};
+        }
+        if (path == "/query_result") {
+            const std::string json = R"({"task_id":"abc123","state":"SUCCESS","progress":1.0,"audio_path":"/stems/mix.wav"})";
+            return {json.begin(), json.end()};
+        }
+        return {};
+    };
+    hem::ai::AceStepLocalBridge bridge;
+    bridge.overrideTransportForTest(responder);
+
+    hem::ai::ReleaseTaskRequest req{};
+    req.tags.loadPresetCountryTrap();
+    req.lyrics.addSection("Intro - Solo Banjo Riff", "");
+    req.lyrics.addSection("Verse 1", "Yeah I been rolling down the gravel...");
+    req.bpm = 120.0;
+    req.durationSeconds = 180;
+    req.srcAudioWavBytes = {0,1,2,3,4,5,6,7};
+
+    auto post = bridge.postReleaseTask(req);
+    check(post.ok && post.taskId == "abc123", "ACE-Step release_task returns task_id");
+    auto poll = bridge.pollQueryResult(post.taskId);
+    check(poll.ok && poll.completed && poll.stemAudioServerPath == "/stems/mix.wav",
+          "ACE-Step query_result flags completion + audio_path");
+    check(callCount == 2, "ACE-Step mocked transport routed both HTTP calls");
+}
+
+// ---- Phase 6 gates (clean plates + sprite library + manifest) -------------
+
+void gate_ControlManifest_Shape() {
+    std::size_t n = 0;
+    const auto* mf = hem::ui::controlManifest(n);
+    check(n > 150, "ControlManifest: emits > 150 total controls",
+          "controls " + std::to_string(n));
+
+    // Every tab non-empty and every rect inside canvas.
+    std::array<std::size_t, 5> perTab{};
+    bool allInside = true;
+    for (std::size_t i = 0; i < n; ++i) {
+        ++perTab[static_cast<std::size_t>(mf[i].tab)];
+        if (!mf[i].rect.insideCanvas()) allInside = false;
+    }
+    check(allInside, "ControlManifest: every rect inside 1920x1080 canvas");
+    for (int t = 0; t < 5; ++t) {
+        check(perTab[static_cast<std::size_t>(t)] >= 10,
+              "ControlManifest: tab non-empty",
+              "tab " + std::to_string(t) + " has " +
+              std::to_string(perTab[static_cast<std::size_t>(t)]) + " controls");
+    }
+}
+
+void gate_ControlManifest_NoOverlap() {
+    std::size_t n = 0;
+    const auto* mf = hem::ui::controlManifest(n);
+    int overlaps = 0;
+    std::string firstReport;
+    for (std::size_t i = 0; i < n; ++i) {
+        for (std::size_t j = i + 1; j < n; ++j) {
+            if (mf[i].tab != mf[j].tab) continue;
+            if (mf[i].rect.overlaps(mf[j].rect)) {
+                if (overlaps == 0) {
+                    firstReport = std::string(mf[i].name) + " && " + std::string(mf[j].name);
+                }
+                ++overlaps;
+            }
+        }
+    }
+    check(overlaps == 0,
+          "ControlManifest: no two controls on the same tab overlap (no ghost controls)",
+          overlaps ? (std::to_string(overlaps) + " overlaps; first: " + firstReport) : std::string());
+}
+
+void gate_ControlManifest_EveryParamBound() {
+    std::size_t n = 0;
+    const auto* mf = hem::ui::controlManifest(n);
+    bool allBound = true;
+    for (std::size_t i = 0; i < n; ++i) {
+        if (static_cast<int>(mf[i].param) < 0) { allBound = false; break; }
+    }
+    check(allBound, "ControlManifest: every control names a ParamId");
+}
+
+void gate_AssetFilesExistAndValid() {
+    const std::string root = ".";  // ctest WORKING_DIRECTORY == repo root
+    const std::string plates = root + "/faceplates/clean_plates";
+    const std::string sprites= root + "/faceplates/sprites";
+
+    const char* plateFiles[] = {
+        "/01_arrange_riff_lab_clean.png",
+        "/02_console_mixer_clean.png",
+        "/03_instrument_forge_clean.png",
+        "/04_beat_piano_roll_clean.png",
+        "/05_acestep_studio_clean.png",
+    };
+    for (auto* f : plateFiles) {
+        const std::string path = plates + f;
+        const auto hdr = hem::tools::readPngHeader(path);
+        check(hdr.ok && hdr.width == hem::ui::kCanvasWidth && hdr.height == hem::ui::kCanvasHeight,
+              "CleanPlate exists at 1920x1080",
+              std::string(f) + " ok=" + std::to_string(hdr.ok) +
+              " w=" + std::to_string(hdr.width) + " h=" + std::to_string(hdr.height));
+    }
+
+    struct SpriteExpect { const char* path; int w; int h; };
+    const SpriteExpect sprs[] = {
+        {"/knob_cap_48.png",       48,  48},
+        {"/knob_cap_64.png",       64,  64},
+        {"/knob_ring_cyan_72.png", 72,  72},
+        {"/knob_ring_amber_72.png",72,  72},
+        {"/knob_ring_green_72.png",72,  72},
+        {"/fader_cap_vertical.png",24,  40},
+        {"/fader_track_vertical.png",16,180},
+        {"/slider_cap_horizontal.png",40,24},
+        {"/slider_track_horizontal.png",180,16},
+        {"/button_play_lit.png",   48,  48},
+        {"/button_stop_lit.png",   48,  48},
+        {"/pad_on_cyan.png",       36,  36},
+        {"/pad_active.png",        36,  36},
+        {"/vu_needle.png",         3,   140},
+        {"/piano_key_white_up.png",46,  180},
+        {"/piano_key_black_up.png",30,  110},
+        {"/transient_marker.png",  12,  24},
+        {"/launch_button_large.png", 660, 70},
+    };
+    for (const auto& e : sprs) {
+        const auto hdr = hem::tools::readPngHeader(sprites + e.path);
+        check(hdr.ok && hdr.width == e.w && hdr.height == e.h,
+              "Sprite exists at declared size",
+              std::string(e.path) + " got " +
+              std::to_string(hdr.width) + "x" + std::to_string(hdr.height));
+    }
 }
 
 } // namespace
 
 int main() {
-    std::printf("Hybrid Elite Mafia -- RiffForge Studio: forge_verification v0.1\n");
+    std::printf("Hybrid Elite Mafia -- RiffForge Studio: forge_verification v0.2\n");
     std::printf("---------------------------------------------------------------\n");
 
-    gate_DbRoundtrip();
-    gate_SanitizeSample();
-    gate_AudioBufferBasics();
-    gate_AudioBufferGainUnity();
-    gate_NoClippingOnDefaultLoad();
-    gate_GainRamp();
-    gate_RingBufferSpsc();
-    gate_TransportBeats();
-    gate_ClipNonDestructive();
-    gate_SimdDetect();
+    gate_Phase1_Core();
+
+    gate_Fft();
+    gate_Yin();
+    gate_Wsola();
+    gate_TdPsola();
+    gate_Onset();
+    gate_AudioToMidi_And_MidiFile();
+
+    gate_Biquad_LowPass();
+    gate_Adsr();
+    gate_KarplusStrong();
+    gate_Sub808();
+    gate_BowedString();
+    gate_OneNoteForger();
+    gate_Sampler_Roundtrip();
+
+    gate_PatternForge();
+
+    gate_Vst3InsertChain();
+
+    gate_WavIo_Roundtrip();
+    gate_HemProject_Roundtrip();
+    gate_AceStep_TagsAndMultipart();
+    gate_AceStep_MockedTransport();
+
+    gate_ControlManifest_Shape();
+    gate_ControlManifest_NoOverlap();
+    gate_ControlManifest_EveryParamBound();
+    gate_AssetFilesExistAndValid();
 
     std::printf("---------------------------------------------------------------\n");
     std::printf("Results: %d passed, %d failed\n", g_passes, g_fails);

@@ -1,0 +1,68 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace hem::project {
+
+// Binary .hemproj container. Chunked little-endian format.
+//
+// Header: 4-byte magic "HEMP", 4-byte LE version, 4-byte LE session BPM*1000.
+// Then zero or more chunks:
+//   4-byte tag, 4-byte LE payload size, <size> bytes.
+// Tags: "TRCK" (track strip), "MIDI" (midi clip), "SFZI" (sfz instrument
+// path), "VST3" (opaque VST3 state blob), "MIXR" (mixer routing).
+// Reader skips unknown tags for forward compatibility.
+
+inline constexpr std::uint32_t kHemProjMagic   = 0x504D4548u; // 'HEMP' little-endian
+inline constexpr std::uint32_t kHemProjVersion = 1;
+
+struct TrackEntry {
+    std::string name;
+    int         channelCount = 2;
+    float       volumeDb     = 0.0f;
+    float       pan          = 0.0f;
+    bool        muted        = false;
+    bool        solo         = false;
+    bool        phaseInvert  = false;
+};
+
+struct MidiClipEntry {
+    std::string      name;
+    std::int32_t     trackIndex = 0;
+    std::vector<std::uint8_t> smfBytes;  // full SMF file as bytes
+};
+
+struct Vst3SlotEntry {
+    std::string      pluginId;   // Steinberg uid string, e.g. "HEM.HushMoney"
+    bool             bypassed = false;
+    float            wetMix   = 1.0f;
+    std::vector<std::uint8_t> state;     // opaque binary blob the plugin supplies
+};
+
+struct SfzInstrumentEntry {
+    std::string      name;
+    std::string      sfzPath;
+};
+
+struct HemProject {
+    double bpm = 120.0;
+
+    std::vector<TrackEntry>         tracks;
+    std::vector<MidiClipEntry>      midiClips;
+    std::vector<SfzInstrumentEntry> sfzInstruments;
+    std::vector<Vst3SlotEntry>      vst3Slots;
+
+    // Serialize to raw bytes.
+    std::vector<std::uint8_t> toBytes() const;
+
+    // Write to file. Returns true on success.
+    bool writeToFile(const std::string& path) const;
+
+    // Load from file / bytes.
+    static HemProject fromBytes(const std::vector<std::uint8_t>& bytes, bool* ok = nullptr);
+    static HemProject loadFromFile(const std::string& path, bool* ok = nullptr);
+};
+
+} // namespace hem::project

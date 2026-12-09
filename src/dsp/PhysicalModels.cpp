@@ -1,0 +1,131 @@
+#include "dsp/PhysicalModels.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+
+namespace hem::dsp {
+
+// ---- KarplusStrong --------------------------------------------------------
+
+void KarplusStrong::pluck(float pitchHz, float brightness, float pickPosition, float tension) noexcept {
+    if (pitchHz <= 20.0f) pitchHz = 20.0f;
+    const double period = sampleRate_ / static_cast<double>(pitchHz) * static_cast<double>(tension);
+    const std::size_t len = std::max<std::size_t>(4,
+        static_cast<std::size_t>(std::round(period)));
+    line_.assign(len, 0.0f);
+
+    // Pick-position comb excitation: noise minus a delayed copy of itself.
+    std::mt19937 rng(0xC0FFEEu + len);
+    std::uniform_real_distribution<float> dist(-1.0f, 1.0f);
+    const std::size_t pickOffset =
+        std::max<std::size_t>(1, static_cast<std::size_t>(
+            static_cast<double>(pickPosition) * static_cast<double>(len)));
+    std::vector<float> seed(len);
+    for (auto& s : seed) s = dist(rng);
+    for (std::size_t i = 0; i < len; ++i) {
+        const std::size_t j = (i + pickOffset) % len;
+        line_[i] = 0.5f * (seed[i] - seed[j]);
+    }
+
+    damping_   = 0.5f + 0.49f * brightness;   // bright strings decay slower per cycle
+    writeIdx_  = 0;
+    active_    = true;
+}
+
+float KarplusStrong::process() noexcept {
+    if (!active_ || line_.empty()) return 0.0f;
+    const std::size_t a = writeIdx_;
+    const std::size_t b = (writeIdx_ + 1) % line_.size();
+    const float out = line_[a];
+    const float next = damping_ * 0.5f * (line_[a] + line_[b]);
+    line_[a] = next;
+    writeIdx_ = b;
+    if (std::fabs(next) < 1e-6f && std::fabs(out) < 1e-6f) {
+        // Track quiescence crudely: after thousands of samples of silence,
+        // stop iterating. The caller can always re-pluck.
+        static thread_local int silentCount = 0;
+        if (++silentCount > 2048) { active_ = false; silentCount = 0; }
+    } else {
+        thread_local int silentCount = 0;
+        silentCount = 0;
+        (void)silentCount;
+    }
+    return out;
+}
+
+// ---- BowedString ----------------------------------------------------------
+
+void BowedString::bow(float pitchHz, float bowForce, float bowVelocity) noexcept {
+    if (pitchHz <= 40.0f) pitchHz = 40.0f;
+    const double period = sampleRate_ / static_cast<double>(pitchHz);
+    const std::size_t total = std::max<std::size_t>(8, static_cast<std::size_t>(std::round(period)));
+    upper_.assign(total, 0.0f);
+    lower_.assign(total, 0.0f);
+    nutIdx_      = 0;
+    bridgeIdx_   = total - 1;
+    bowForce_    = std::clamp(bowForce,    0.0f, 1.0f);
+    bowVelocity_ = std::clamp(bowVelocity, 0.0f, 1.0f);
+    bridgeFilter_.setSampleRate(sampleRate_);
+    bridgeFilter_.set(BiquadMode::LowPass, pitchHz * 6.0f, 0.707f);
+    active_ = true;
+}
+
+float BowedString::process() noexcept {
+    if (!active_ || upper_.empty()) return 0.0f;
+    const float bowContactIn = upper_[bridgeIdx_ / 2] + lower_[bridgeIdx_ / 2];
+    const float dv = bowVelocity_ - bowContactIn;
+    // Nonlinear slip-stick friction (compact approximation).
+    const float absDv = std::fabs(dv);
+    const float coeff = (absDv < 0.01f) ? 1.0f : (0.5f + 0.5f / (1.0f + absDv * 8.0f));
+    const float bowSignal = coeff * dv * bowForce_;
+
+    upper_[bridgeIdx_ / 2] += bowSignal * 0.5f;
+    lower_[bridgeIdx_ / 2] += bowSignal * 0.5f;
+
+    // Propagate.
+    const float bridgeIn = bridgeFilter_.process(-upper_[bridgeIdx_]);
+    const float nutIn    = -lower_[nutIdx_];
+    for (std::size_t i = upper_.size() - 1; i > 0; --i) upper_[i] = upper_[i - 1];
+    upper_[nutIdx_] = nutIn;
+    for (std::size_t i = 0; i + 1 < lower_.size(); ++i) lower_[i] = lower_[i + 1];
+    lower_[bridgeIdx_] = bridgeIn;
+
+    return bridgeIn * 0.5f;
+}
+
+// ---- Sub808 ---------------------------------------------------------------
+
+void Sub808::trigger(float pitchHz, float subWeight, float drive, float pitchEnvAmount) noexcept {
+    if (pitchHz <= 20.0f) pitchHz = 20.0f;
+    pitchHz_     = pitchHz;
+    pitchEnv_    = 1.0f;
+    envAmount_   = std::clamp(pitchEnvAmount, 0.0f, 1.0f);
+    drive_       = std::clamp(drive,          0.0f, 1.0f);
+    subWeight_   = std::clamp(subWeight,      0.0f, 1.0f);
+    amp_         = 1.0f;
+    ampDecay_    = 0.9994f;
+    phase_       = 0.0f;
+    active_      = true;
+}
+
+float Sub808::process() noexcept {
+    if (!active_) return 0.0f;
+    const float freq = pitchHz_ * (1.0f + envAmount_ * pitchEnv_);
+    const float inc  = static_cast<float>(2.0 * std::numbers::pi_v<double>) * freq /
+                       static_cast<float>(sampleRate_);
+    phase_ += inc;
+    if (phase_ > static_cast<float>(2.0 * std::numbers::pi_v<double>))
+        phase_ -= static_cast<float>(2.0 * std::numbers::pi_v<double>);
+
+    float s = std::sin(phase_) * subWeight_;
+    // Soft-clip harmonic drive.
+    s = std::tanh(s * (1.0f + 3.0f * drive_));
+    s *= amp_;
+    amp_       *= ampDecay_;
+    pitchEnv_  *= 0.9995f;
+    if (amp_ < 1e-5f) active_ = false;
+    return s;
+}
+
+} // namespace hem::dsp
