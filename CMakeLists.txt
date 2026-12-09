@@ -66,6 +66,7 @@ add_library(hem_core STATIC
     src/midi/PatternForge.cpp
 
     src/instruments/Sampler.cpp
+    src/instruments/SamplerLoader.cpp
     src/instruments/Sfz.cpp
     src/instruments/OneNoteForger.cpp
 

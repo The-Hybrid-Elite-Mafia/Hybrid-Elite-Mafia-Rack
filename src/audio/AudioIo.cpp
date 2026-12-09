@@ -21,8 +21,12 @@ void AudioIo::processBlock(const float* inInterleaved, float* outInterleaved) {
     const double stepSec = 60.0 / static_cast<double>(bpm) / 4.0;  // 1/16
 
     auto& bp = glue_.beatPattern();
+    const bool transportPlaying =
+        glue_.transport().state() == hem::Transport::State::Playing ||
+        glue_.transport().state() == hem::Transport::State::Recording;
 
     for (std::size_t i = 0; i < block_; ++i) {
+        if (!transportPlaying) { outInterleaved[2*i] = 0.0f; outInterleaved[2*i+1] = 0.0f; continue; }
         // Advance the beat step accumulator.
         beatAccumSec_ += 1.0 / sr_;
         if (beatAccumSec_ >= stepSec) {

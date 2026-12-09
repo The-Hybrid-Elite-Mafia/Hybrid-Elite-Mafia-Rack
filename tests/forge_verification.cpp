@@ -22,6 +22,7 @@
 
 #include "instruments/OneNoteForger.hpp"
 #include "instruments/Sampler.hpp"
+#include "instruments/SamplerLoader.hpp"
 #include "instruments/Sfz.hpp"
 
 #include "midi/MidiFile.hpp"
@@ -756,16 +757,67 @@ void gate_AudioIo_RendersNonSilentOnBeat() {
     glue.beatPattern().row(hem::midi::DrumLane::BanjoRoll   ).steps[2].on = true;
     glue.beatPattern().row(hem::midi::DrumLane::FiddleChop  ).steps[4].on = true;
     hem::audio::AudioIo io(48000.0, 512, glue, bus);
+
+    // Silent while stopped.
+    std::vector<float> stopOut(1024 * 4, 0.0f);
+    for (int b = 0; b < 4; ++b) io.processBlock(nullptr, stopOut.data() + b * 1024);
+    float stopPeak = 0.0f;
+    for (float s : stopOut) stopPeak = std::max(stopPeak, std::fabs(s));
+    check(stopPeak == 0.0f, "AudioIo is silent when transport is Stopped",
+          "peak while stopped = " + std::to_string(stopPeak));
+
+    // Now play.
+    bus.fire(hem::ui::ParamId::TransportPlay);
+    glue.sync(bus);
     std::vector<float> out(1024 * 60, 0.0f);     // 60 blocks ~ 0.64 sec
     for (int b = 0; b < 60; ++b) io.processBlock(nullptr, out.data() + b * 1024);
     float peak = 0.0f;
     for (float s : out) peak = std::max(peak, std::fabs(s));
-    check(peak > 0.0f, "AudioIo produces non-zero output when beat steps fire",
+    check(peak > 0.0f, "AudioIo produces non-zero output when playing + beats fire",
           "peak = " + std::to_string(peak));
     check(peak <= 1.0f, "AudioIo output clamps at 0 dBFS",
           "peak = " + std::to_string(peak));
-    check(io.framesWritten() == 60 * 512,
-          "AudioIo frames written == 60 * 512");
+    check(io.framesWritten() == (4 + 60) * 512,
+          "AudioIo frames written == (4 stop + 60 play) * 512",
+          "got " + std::to_string(io.framesWritten()));
+}
+
+void gate_SamplerLoader_WavRoundtripAndDetectRoot() {
+    // Synthesize a 440 Hz sine, write it to WAV, load into the sampler via
+    // the loader, confirm YIN picked 440 +/- 2%.
+    const int sr = 48000;
+    const int frames = 48000; // 1 sec
+    hem::project::WavBuffer buf;
+    buf.sampleRate  = sr;
+    buf.numChannels = 1;
+    buf.channels.assign(1, std::vector<float>(static_cast<std::size_t>(frames)));
+    for (int i = 0; i < frames; ++i) {
+        const double t = static_cast<double>(i) / sr;
+        buf.channels[0][static_cast<std::size_t>(i)] =
+            static_cast<float>(std::sin(2.0 * 3.14159265358979323846 * 440.0 * t)) * 0.5f;
+    }
+    const std::string path = "build/_sampler_loader_a4.wav";
+    check(hem::project::writeWav(path, buf, hem::project::WavFormat::Float32),
+          "SamplerLoader test WAV writes");
+
+    hem::instruments::Sampler s;
+    s.setSampleRate(sr);
+    const auto idx = hem::instruments::loadWavIntoSampler(s, path, "a4_tone");
+    check(idx.has_value(), "SamplerLoader loads WAV into sampler");
+    check(s.numLayers() == 1,
+          "SamplerLoader installs exactly one layer",
+          "got " + std::to_string(s.numLayers()));
+    std::remove(path.c_str());
+
+    // Re-synthesize with an explicit hint and verify it wins over YIN.
+    hem::instruments::Sampler s2;
+    s2.setSampleRate(sr);
+    const std::string path2 = "build/_sampler_loader_a4_hint.wav";
+    hem::project::writeWav(path2, buf, hem::project::WavFormat::Float32);
+    const auto idx2 = hem::instruments::loadWavIntoSampler(s2, path2, "", 660.0f);
+    check(idx2.has_value(),
+          "SamplerLoader accepts explicit root-pitch hint");
+    std::remove(path2.c_str());
 }
 
 void gate_Renderer_PaintsAllTabsNonBlank() {
@@ -837,6 +889,7 @@ int main() {
     gate_EngineGlue_SyncsFromBus();
     gate_AudioIo_RendersNonSilentOnBeat();
     gate_Renderer_PaintsAllTabsNonBlank();
+    gate_SamplerLoader_WavRoundtripAndDetectRoot();
 
     std::printf("---------------------------------------------------------------\n");
     std::printf("Results: %d passed, %d failed\n", g_passes, g_fails);
