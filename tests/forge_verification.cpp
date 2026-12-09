@@ -9,6 +9,7 @@
 #include "core/SimdDetect.hpp"
 #include "daw/Transport.hpp"
 #include "daw/Clip.hpp"
+#include "daw/Timeline.hpp"
 
 #include "dsp/AudioToMidi.hpp"
 #include "dsp/AudioToMidiJob.hpp"
@@ -823,6 +824,65 @@ void gate_SamplerLoader_WavRoundtripAndDetectRoot() {
     std::remove(path2.c_str());
 }
 
+void gate_Timeline_ImportAndRender() {
+    // Build a 1-second 440 Hz mono WAV, import it onto a track at
+    // start sample 1000, and prove the timeline renders silence before
+    // the clip and audio inside it, with no mute bleed.
+    const int sr = 48000;
+    hem::project::WavBuffer wav;
+    wav.sampleRate  = sr;
+    wav.numChannels = 1;
+    wav.channels.assign(1, std::vector<float>(sr, 0.0f));
+    for (int i = 0; i < sr; ++i)
+        wav.channels[0][static_cast<std::size_t>(i)] =
+            0.5f * std::sin(2.0f * 3.14159265f * 440.0f
+                            * static_cast<float>(i) / static_cast<float>(sr));
+    const std::string tmp = "build/_tl_440.wav";
+    bool wOk = hem::project::writeWav(tmp, wav, hem::project::WavFormat::Float32);
+    check(wOk, "Timeline: wrote 440Hz source WAV");
+
+    hem::Timeline tl(sr);
+    const int tIdx = tl.addTrack("Lead");
+    check(tl.numTracks() == 1, "Timeline: track added");
+    const bool iOk = tl.importWav(tIdx, tmp, 1000, 1.0f);
+    check(iOk, "Timeline: imported WAV onto track");
+    check(tl.track(tIdx).clips().size() == 1,
+          "Timeline: one clip on track");
+
+    std::vector<float> out(2 * 2000, 0.0f);
+    tl.renderBlock(0, 2000, out.data());
+
+    float preSilence = 0.0f, inClip = 0.0f;
+    for (int i = 0; i < 1000; ++i) preSilence += std::fabs(out[2*i]) + std::fabs(out[2*i+1]);
+    for (int i = 1000; i < 2000; ++i) inClip   += std::fabs(out[2*i]) + std::fabs(out[2*i+1]);
+    check(preSilence < 1e-6f, "Timeline: silence before clip onset",
+          "sum=" + std::to_string(preSilence));
+    check(inClip > 10.0f, "Timeline: audio present inside clip",
+          "sum=" + std::to_string(inClip));
+
+    // Mute test: muting the track should zero the clip's region.
+    tl.track(tIdx).setMute(true);
+    std::fill(out.begin(), out.end(), 0.0f);
+    tl.renderBlock(0, 2000, out.data());
+    float muted = 0.0f;
+    for (float s : out) muted += std::fabs(s);
+    check(muted < 1e-6f, "Timeline: mute zeros output",
+          "sum=" + std::to_string(muted));
+    tl.track(tIdx).setMute(false);
+
+    // Solo of a different (empty) track must silence the lead track too.
+    const int empty = tl.addTrack("Empty");
+    tl.track(empty).setSolo(true);
+    std::fill(out.begin(), out.end(), 0.0f);
+    tl.renderBlock(0, 2000, out.data());
+    float soloBleed = 0.0f;
+    for (float s : out) soloBleed += std::fabs(s);
+    check(soloBleed < 1e-6f, "Timeline: solo isolates other tracks",
+          "sum=" + std::to_string(soloBleed));
+
+    std::remove(tmp.c_str());
+}
+
 void gate_BounceEngine_MasterAndStems() {
     hem::ui::ParamBus   bus;
     hem::ui::EngineGlue glue(48000.0);
@@ -969,6 +1029,7 @@ int main() {
     gate_SamplerLoader_WavRoundtripAndDetectRoot();
     gate_AudioToMidiJob_FileRoundtrip();
     gate_BounceEngine_MasterAndStems();
+    gate_Timeline_ImportAndRender();
 
     std::printf("---------------------------------------------------------------\n");
     std::printf("Results: %d passed, %d failed\n", g_passes, g_fails);

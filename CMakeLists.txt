@@ -53,6 +53,7 @@ add_library(hem_core STATIC
 
     src/daw/Transport.cpp
     src/daw/Clip.cpp
+    src/daw/Timeline.cpp
 
     src/dsp/Fft.cpp
     src/dsp/Yin.cpp

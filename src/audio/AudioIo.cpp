@@ -1,9 +1,11 @@
 #include "audio/AudioIo.hpp"
+#include "daw/Timeline.hpp"
 #include "midi/PatternForge.hpp"
 #include "ui/ControlManifest.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace hem::audio {
 
@@ -24,6 +26,17 @@ void AudioIo::processBlock(const float* inInterleaved, float* outInterleaved) {
     const bool transportPlaying =
         glue_.transport().state() == hem::Transport::State::Playing ||
         glue_.transport().state() == hem::Transport::State::Recording;
+
+    // Pre-render this block of the multi-track timeline (always-on; muted
+    // tracks and empty tracks cost ~0). Uses the audio thread's monotonic
+    // frame counter as the absolute timeline position.
+    std::vector<float> tlBuf(block_ * 2, 0.0f);
+    if (transportPlaying) {
+        glue_.timeline().renderBlock(
+            static_cast<std::int64_t>(written_),
+            static_cast<int>(block_),
+            tlBuf.data());
+    }
 
     for (std::size_t i = 0; i < block_; ++i) {
         if (!transportPlaying) { outInterleaved[2*i] = 0.0f; outInterleaved[2*i+1] = 0.0f; continue; }
@@ -58,8 +71,10 @@ void AudioIo::processBlock(const float* inInterleaved, float* outInterleaved) {
         if (snap.trackMute)        mono = 0.0f;
         if (snap.trackPhaseInvert) mono = -mono;
 
-        float l = mono * snap.trackFader * snap.masterGain;
-        float r = mono * snap.trackFader * snap.masterGain;
+        float l = mono * snap.trackFader * snap.masterGain
+                + tlBuf[2 * i    ] * snap.masterGain;
+        float r = mono * snap.trackFader * snap.masterGain
+                + tlBuf[2 * i + 1] * snap.masterGain;
 
         const float mid  = 0.5f * (l + r);
         const float side = 0.5f * (l - r) * snap.stereoWidth;

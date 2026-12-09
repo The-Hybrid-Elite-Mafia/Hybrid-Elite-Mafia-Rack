@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ui/ParamBus.hpp"
+#include "daw/Timeline.hpp"
 #include "daw/Transport.hpp"
 #include "midi/PatternForge.hpp"
 #include "instruments/OneNoteForger.hpp"
@@ -31,6 +32,8 @@ public:
     hem::dsp::BowedString&       bowed()          noexcept { return bowed_; }
     hem::dsp::Sub808&            sub808()         noexcept { return sub808_; }
     hem::ai::TagSet&             aceTags()        noexcept { return aceTags_; }
+    hem::Timeline&               timeline()       noexcept { return timeline_; }
+    const hem::Timeline&         timeline() const noexcept { return timeline_; }
 
     // Snapshot of per-tick parameters the audio thread wants to read.
     struct AudioParams {
@@ -55,6 +58,7 @@ private:
     hem::dsp::BowedString        bowed_;
     hem::dsp::Sub808             sub808_;
     hem::ai::TagSet              aceTags_;
+    hem::Timeline                timeline_;
     AudioParams                  snap_{};
 };
 

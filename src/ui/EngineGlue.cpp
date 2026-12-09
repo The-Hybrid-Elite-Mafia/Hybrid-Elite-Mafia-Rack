@@ -2,7 +2,9 @@
 
 namespace hem::ui {
 
-EngineGlue::EngineGlue(double sampleRate) : sr_(sampleRate) {
+EngineGlue::EngineGlue(double sampleRate)
+    : sr_(sampleRate),
+      timeline_(static_cast<int>(sampleRate)) {
     transport_.setSampleRate(sampleRate);
     sampler_.setSampleRate(sampleRate);
     karplus_.setSampleRate(sampleRate);
