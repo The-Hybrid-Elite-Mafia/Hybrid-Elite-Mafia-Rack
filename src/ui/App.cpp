@@ -168,7 +168,7 @@ int App::run() {
                      ImGuiWindowFlags_NoMove     | ImGuiWindowFlags_NoScrollbar |
                      ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoInputs);
         ImGui::GetWindowDrawList()->AddImage(
-            reinterpret_cast<void*>(static_cast<std::uintptr_t>(impl_->tex)),
+            static_cast<ImTextureID>(impl_->tex),
             ImVec2(0, 0),
             ImVec2(static_cast<float>(winW), static_cast<float>(winH)));
         ImGui::End();
