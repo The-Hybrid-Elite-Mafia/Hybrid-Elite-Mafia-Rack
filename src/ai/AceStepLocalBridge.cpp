@@ -12,6 +12,13 @@
     // WinHTTP headers are excluded from the Linux sandbox build because
     // the sandbox has no SDK for them; the fallback POSIX-socket client
     // below handles every Linux test and CI run.
+    #ifndef WIN32_LEAN_AND_MEAN
+        #define WIN32_LEAN_AND_MEAN
+    #endif
+    #ifndef NOMINMAX
+        #define NOMINMAX
+    #endif
+    #include <windows.h>   // winhttp.h depends on LPWSTR/DWORD/BOOL etc.
     #include <winhttp.h>
     #pragma comment(lib, "winhttp.lib")
 #else
