@@ -35,6 +35,7 @@
 #include "ai/AceStepLocalBridge.hpp"
 #include "ai/AceStepTags.hpp"
 
+#include "project/BounceEngine.hpp"
 #include "project/HemProject.hpp"
 #include "project/WavIo.hpp"
 
@@ -822,6 +823,44 @@ void gate_SamplerLoader_WavRoundtripAndDetectRoot() {
     std::remove(path2.c_str());
 }
 
+void gate_BounceEngine_MasterAndStems() {
+    hem::ui::ParamBus   bus;
+    hem::ui::EngineGlue glue(48000.0);
+    glue.sync(bus);
+    glue.beatPattern().row(hem::midi::DrumLane::Deep808Sub).steps[0].on = true;
+    glue.beatPattern().row(hem::midi::DrumLane::BanjoRoll ).steps[2].on = true;
+
+    const std::string master = "build/_bounce_master.wav";
+    const bool mOk = hem::project::bounceToWav(glue, bus, master, 0.6);
+    check(mOk, "BounceEngine: master WAV writes");
+    auto mBuf = hem::project::readWav(master);
+    check(mBuf.numChannels == 2 && mBuf.numFrames() > 24000,
+          "BounceEngine master is stereo and >= 0.5 s",
+          "channels=" + std::to_string(mBuf.numChannels) +
+          " frames=" + std::to_string(mBuf.numFrames()));
+    float peak = 0.0f;
+    for (auto& ch : mBuf.channels)
+        for (float s : ch) peak = std::max(peak, std::fabs(s));
+    check(peak > 0.0f, "BounceEngine master is non-silent",
+          "peak=" + std::to_string(peak));
+    std::remove(master.c_str());
+
+    const std::string stemDir = "build/_bounce_stems";
+    const bool sOk = hem::project::bounceStemsToDir(glue, bus, stemDir, 0.4);
+    check(sOk, "BounceEngine: all 5 lane stems write");
+    const char* names[] = {"01_808.wav","02_hats.wav","03_banjo.wav",
+                           "04_slide.wav","05_fiddle.wav"};
+    for (const char* n : names) {
+        const std::string path = stemDir + "/" + n;
+        std::ifstream f(path, std::ios::binary);
+        check(f.good(),
+              "BounceEngine wrote a stem file",
+              std::string("missing ") + n);
+        std::remove(path.c_str());
+    }
+    std::error_code ec; std::filesystem::remove(stemDir, ec);
+}
+
 void gate_AudioToMidiJob_FileRoundtrip() {
     // Burst of notes: 220 Hz for 0.3 s, silence, 440 Hz for 0.3 s.
     const int sr = 48000;
@@ -929,6 +968,7 @@ int main() {
     gate_Renderer_PaintsAllTabsNonBlank();
     gate_SamplerLoader_WavRoundtripAndDetectRoot();
     gate_AudioToMidiJob_FileRoundtrip();
+    gate_BounceEngine_MasterAndStems();
 
     std::printf("---------------------------------------------------------------\n");
     std::printf("Results: %d passed, %d failed\n", g_passes, g_fails);

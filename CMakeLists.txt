@@ -78,6 +78,7 @@ add_library(hem_core STATIC
 
     src/project/WavIo.cpp
     src/project/HemProject.cpp
+    src/project/BounceEngine.cpp
 
     src/ui/ControlManifest.cpp
     src/ui/ParamBus.cpp
