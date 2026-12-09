@@ -15,6 +15,18 @@ void appendLe32(std::vector<std::uint8_t>& out, std::uint32_t v) {
     out.push_back(static_cast<std::uint8_t>((v >> 24) & 0xFF));
 }
 
+void appendLe64(std::vector<std::uint8_t>& out, std::uint64_t v) {
+    for (int i = 0; i < 8; ++i)
+        out.push_back(static_cast<std::uint8_t>((v >> (8 * i)) & 0xFF));
+}
+
+std::uint64_t readLe64(const std::uint8_t* p) {
+    std::uint64_t v = 0;
+    for (int i = 0; i < 8; ++i)
+        v |= static_cast<std::uint64_t>(p[i]) << (8 * i);
+    return v;
+}
+
 void appendFloat(std::vector<std::uint8_t>& out, float f) {
     std::uint32_t bits = 0;
     std::memcpy(&bits, &f, 4);
@@ -105,6 +117,21 @@ std::vector<std::uint8_t> HemProject::toBytes() const {
         emitChunk(out, "MIDI", p);
     }
 
+    for (const auto& c : audioClips) {
+        std::vector<std::uint8_t> p;
+        appendLe32  (p, static_cast<std::uint32_t>(c.trackIndex));
+        appendString(p, c.name);
+        appendString(p, c.wavPath);
+        appendLe64  (p, static_cast<std::uint64_t>(c.timelineStartSamples));
+        appendLe64  (p, static_cast<std::uint64_t>(c.lengthSamples));
+        appendLe64  (p, static_cast<std::uint64_t>(c.sourceOffsetSamples));
+        appendFloat (p, c.gainLinear);
+        appendFloat (p, c.fadeInSamples);
+        appendFloat (p, c.fadeOutSamples);
+        p.push_back(c.looped ? 1u : 0u);
+        emitChunk(out, "CLIP", p);
+    }
+
     for (const auto& s : sfzInstruments) {
         std::vector<std::uint8_t> p;
         appendString(p, s.name);
@@ -177,6 +204,23 @@ HemProject HemProject::fromBytes(const std::vector<std::uint8_t>& bytes, bool* o
             m.trackIndex = static_cast<std::int32_t>(readLe32(bytes.data() + off)); off += 4;
             if (!readBytes(bytes, off, m.smfBytes)) return HemProject{};
             p.midiClips.push_back(std::move(m));
+        } else if (std::memcmp(tag, "CLIP", 4) == 0) {
+            AudioClipEntry c{};
+            if (off + 4 > payloadEnd) return HemProject{};
+            c.trackIndex = static_cast<std::int32_t>(readLe32(bytes.data() + off)); off += 4;
+            if (!readString(bytes, off, c.name)) return HemProject{};
+            if (!readString(bytes, off, c.wavPath)) return HemProject{};
+            if (off + 24 > payloadEnd) return HemProject{};
+            c.timelineStartSamples = static_cast<std::int64_t>(readLe64(bytes.data() + off)); off += 8;
+            c.lengthSamples        = static_cast<std::int64_t>(readLe64(bytes.data() + off)); off += 8;
+            c.sourceOffsetSamples  = static_cast<std::int64_t>(readLe64(bytes.data() + off)); off += 8;
+            if (off + 12 > payloadEnd) return HemProject{};
+            c.gainLinear     = readFloat(bytes.data() + off); off += 4;
+            c.fadeInSamples  = readFloat(bytes.data() + off); off += 4;
+            c.fadeOutSamples = readFloat(bytes.data() + off); off += 4;
+            if (off + 1 > payloadEnd) return HemProject{};
+            c.looped = bytes[off++] != 0;
+            p.audioClips.push_back(std::move(c));
         } else if (std::memcmp(tag, "SFZI", 4) == 0) {
             SfzInstrumentEntry s{};
             if (!readString(bytes, off, s.name)) return HemProject{};

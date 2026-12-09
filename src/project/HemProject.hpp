@@ -46,11 +46,25 @@ struct SfzInstrumentEntry {
     std::string      sfzPath;
 };
 
+struct AudioClipEntry {
+    std::int32_t     trackIndex          = 0;
+    std::string      name;
+    std::string      wavPath;             // absolute or relative to .hemproj file
+    std::int64_t     timelineStartSamples= 0;
+    std::int64_t     lengthSamples       = 0;
+    std::int64_t     sourceOffsetSamples = 0;
+    float            gainLinear          = 1.0f;
+    float            fadeInSamples       = 0.0f;
+    float            fadeOutSamples      = 0.0f;
+    bool             looped              = false;
+};
+
 struct HemProject {
     double bpm = 120.0;
 
     std::vector<TrackEntry>         tracks;
     std::vector<MidiClipEntry>      midiClips;
+    std::vector<AudioClipEntry>     audioClips;
     std::vector<SfzInstrumentEntry> sfzInstruments;
     std::vector<Vst3SlotEntry>      vst3Slots;
 

@@ -944,6 +944,57 @@ void gate_CaptureBuffer_RecordAndCommit() {
           "CaptureBuffer: edge-commit drains buffer");
 }
 
+void gate_HemProject_ClipRoundtrip() {
+    const int sr = 48000;
+    hem::ui::ParamBus   bus;
+    hem::ui::EngineGlue glue(sr);
+    glue.sync(bus);
+
+    // Build a 1-second 440Hz WAV and place it as a clip on a track.
+    hem::project::WavBuffer wav;
+    wav.sampleRate  = sr;
+    wav.numChannels = 1;
+    wav.channels.assign(1, std::vector<float>(sr, 0.0f));
+    for (int i = 0; i < sr; ++i)
+        wav.channels[0][static_cast<std::size_t>(i)] =
+            0.5f * std::sin(2.0f * 3.14159265f * 440.0f
+                            * static_cast<float>(i) / static_cast<float>(sr));
+    const std::string wavTmp = "build/_rt_440.wav";
+    hem::project::writeWav(wavTmp, wav, hem::project::WavFormat::Float32);
+    glue.timeline().addTrack("Lead");
+    glue.timeline().importWav(0, wavTmp, 2000, 0.8f);
+    bus.set(hem::ui::ParamId::SessionBpm, 170.0f);
+
+    const std::string dir = "build/_rt_clips";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+
+    bus.fire(hem::ui::ParamId::FileSave);
+    auto msg = hem::project::dispatchFileCommands(glue, bus, dir);
+    check(msg.find("1 clips") != std::string::npos,
+          "HemProject roundtrip: save reports clip count", msg);
+
+    // Mutate state, then reload and verify the clip comes back.
+    glue.timeline().track(0).clips().clear();
+    bus.set(hem::ui::ParamId::SessionBpm, 100.0f);
+    bus.fire(hem::ui::ParamId::FileOpen);
+    msg = hem::project::dispatchFileCommands(glue, bus, dir);
+    check(msg.find("1 clips") != std::string::npos,
+          "HemProject roundtrip: open reports restored clip count", msg);
+    check(glue.timeline().track(0).clips().size() == 1,
+          "HemProject roundtrip: clip restored");
+    const auto& restored = glue.timeline().track(0).clips().front();
+    check(restored.clip.placement().timelineStartSamples == 2000,
+          "HemProject roundtrip: clip start preserved");
+    check(std::fabs(restored.clip.placement().gainLinear - 0.8f) < 1e-5f,
+          "HemProject roundtrip: clip gain preserved");
+    check(std::fabs(bus.get(hem::ui::ParamId::SessionBpm) - 170.0f) < 0.5f,
+          "HemProject roundtrip: BPM restored to 170");
+
+    std::filesystem::remove_all(dir);
+    std::remove(wavTmp.c_str());
+}
+
 void gate_ProjectCommands_Dispatch() {
     hem::ui::ParamBus   bus;
     hem::ui::EngineGlue glue(48000.0);
@@ -1202,6 +1253,7 @@ int main() {
     gate_BounceEngine_MasterAndStems();
     gate_Timeline_ImportAndRender();
     gate_ProjectCommands_Dispatch();
+    gate_HemProject_ClipRoundtrip();
     gate_CaptureBuffer_RecordAndCommit();
     gate_AudioIo_LiveInputPipeline();
 

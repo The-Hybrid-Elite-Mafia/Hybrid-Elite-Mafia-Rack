@@ -3,13 +3,17 @@
 #include "daw/Timeline.hpp"
 #include "project/BounceEngine.hpp"
 #include "project/HemProject.hpp"
+#include "project/WavIo.hpp"
 #include "ui/ControlManifest.hpp"
 #include "ui/EngineGlue.hpp"
 #include "ui/ParamBus.hpp"
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <ctime>
 #include <filesystem>
+#include <memory>
 #include <sstream>
 
 namespace hem::project {
@@ -30,7 +34,9 @@ std::string timestampedName(const std::string& stem, const std::string& ext) {
     return stem + "_" + buf + ext;
 }
 
-HemProject snapshotFromGlue(hem::ui::EngineGlue& glue, hem::ui::ParamBus& bus) {
+HemProject snapshotFromGlue(hem::ui::EngineGlue& glue, hem::ui::ParamBus& bus,
+                            const std::string& clipsDir,
+                            const std::string& clipsRelPrefix) {
     HemProject p;
     p.bpm = static_cast<double>(bus.get(hem::ui::ParamId::SessionBpm));
     for (int i = 0; i < glue.timeline().numTracks(); ++i) {
@@ -43,8 +49,74 @@ HemProject snapshotFromGlue(hem::ui::EngineGlue& glue, hem::ui::ParamBus& bus) {
         e.muted        = t.mute();
         e.solo         = t.solo();
         p.tracks.push_back(std::move(e));
+
+        int ci = 0;
+        for (const auto& cot : t.clips()) {
+            const auto& src = cot.source;
+            if (!src || src->frames() == 0) continue;
+            const std::string fname =
+                "t" + std::to_string(i) + "_c" + std::to_string(ci) + ".wav";
+            const std::string abs = clipsDir + "/" + fname;
+
+            WavBuffer wb;
+            wb.sampleRate  = src->sampleRate;
+            wb.numChannels = src->numChannels;
+            wb.channels    = src->channels;
+            writeWav(abs, wb, WavFormat::Float32);
+
+            AudioClipEntry ce;
+            ce.trackIndex           = i;
+            ce.name                 = cot.clip.name();
+            ce.wavPath              = clipsRelPrefix + "/" + fname;
+            ce.timelineStartSamples = cot.clip.placement().timelineStartSamples;
+            ce.lengthSamples        = cot.clip.placement().lengthSamples;
+            ce.sourceOffsetSamples  = cot.clip.placement().sourceOffsetSamples;
+            ce.gainLinear           = cot.clip.placement().gainLinear;
+            ce.fadeInSamples        = cot.clip.placement().fadeInSamples;
+            ce.fadeOutSamples       = cot.clip.placement().fadeOutSamples;
+            ce.looped               = cot.clip.placement().looped;
+            p.audioClips.push_back(std::move(ce));
+            ++ci;
+        }
     }
     return p;
+}
+
+void restoreClipsIntoGlue(const HemProject& p, hem::ui::EngineGlue& glue,
+                          const std::string& projFileDir) {
+    auto& tl = glue.timeline();
+    // Add any missing tracks so clip indices resolve.
+    for (std::size_t i = 0; i < p.tracks.size(); ++i) {
+        while (tl.numTracks() <= static_cast<int>(i))
+            tl.addTrack(p.tracks[i].name);
+        tl.track(static_cast<int>(i)).setName(p.tracks[i].name);
+        tl.track(static_cast<int>(i)).setGain(
+            std::pow(10.0f, p.tracks[i].volumeDb / 20.0f));
+        tl.track(static_cast<int>(i)).setPan (p.tracks[i].pan);
+        tl.track(static_cast<int>(i)).setMute(p.tracks[i].muted);
+        tl.track(static_cast<int>(i)).setSolo(p.tracks[i].solo);
+    }
+    for (const auto& c : p.audioClips) {
+        if (c.trackIndex < 0 || c.trackIndex >= tl.numTracks()) continue;
+        const std::string path = c.wavPath.rfind('/') == 0
+            ? c.wavPath
+            : (projFileDir + "/" + c.wavPath);
+        auto wav = readWav(path);
+        if (wav.numFrames() == 0) continue;
+        auto src = std::make_shared<hem::SourceBuffer>();
+        src->sampleRate  = wav.sampleRate;
+        src->numChannels = wav.numChannels;
+        src->channels    = std::move(wav.channels);
+        hem::ClipPlacement pl;
+        pl.timelineStartSamples = c.timelineStartSamples;
+        pl.lengthSamples        = c.lengthSamples;
+        pl.sourceOffsetSamples  = c.sourceOffsetSamples;
+        pl.gainLinear           = c.gainLinear;
+        pl.fadeInSamples        = c.fadeInSamples;
+        pl.fadeOutSamples       = c.fadeOutSamples;
+        pl.looped               = c.looped;
+        tl.track(c.trackIndex).addClip(std::move(src), pl, c.name);
+    }
 }
 
 } // namespace
@@ -63,11 +135,14 @@ std::string dispatchFileCommands(hem::ui::EngineGlue& glue,
     }
 
     if (bus.consume(hem::ui::ParamId::FileSave)) {
-        const std::string path =
-            projectDir + "/" + timestampedName("session", ".hemproj");
-        const auto p = snapshotFromGlue(glue, bus);
+        const std::string stem = timestampedName("session", "");
+        const std::string path = projectDir + "/" + stem + ".hemproj";
+        const std::string clipsAbs = projectDir + "/" + stem + "_clips";
+        std::filesystem::create_directories(clipsAbs, ec);
+        const auto p = snapshotFromGlue(glue, bus, clipsAbs, stem + "_clips");
         if (p.writeToFile(path))
-            return "[FILE] Saved " + path;
+            return "[FILE] Saved " + path +
+                   " (" + std::to_string(p.audioClips.size()) + " clips)";
         return "[FILE] Save FAILED to " + path;
     }
 
@@ -87,8 +162,10 @@ std::string dispatchFileCommands(hem::ui::EngineGlue& glue,
         auto p = HemProject::loadFromFile(pick.string(), &ok);
         if (!ok) return "[FILE] Open FAILED: " + pick.string();
         bus.set(hem::ui::ParamId::SessionBpm, static_cast<float>(p.bpm));
+        restoreClipsIntoGlue(p, glue, pick.parent_path().string());
         return "[FILE] Opened " + pick.string() +
-               " (" + std::to_string(p.tracks.size()) + " tracks)";
+               " (" + std::to_string(p.tracks.size()) + " tracks, " +
+               std::to_string(p.audioClips.size()) + " clips)";
     }
 
     if (bus.consume(hem::ui::ParamId::FileBounceMaster)) {
