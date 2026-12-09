@@ -87,6 +87,46 @@ add_library(hem_core STATIC
     src/audio/AudioIo.cpp
 )
 
+if(HEM_BUILD_UI)
+    include(FetchContent)
+    set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(GLFW_BUILD_TESTS    OFF CACHE BOOL "" FORCE)
+    set(GLFW_BUILD_DOCS     OFF CACHE BOOL "" FORCE)
+    set(GLFW_INSTALL        OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(glfw
+        GIT_REPOSITORY https://github.com/glfw/glfw.git
+        GIT_TAG        3.4
+        GIT_SHALLOW    TRUE)
+    FetchContent_Declare(imgui
+        GIT_REPOSITORY https://github.com/ocornut/imgui.git
+        GIT_TAG        v1.91.5
+        GIT_SHALLOW    TRUE)
+    FetchContent_MakeAvailable(glfw imgui)
+
+    # Dear ImGui is header-only w/ a thin backend; build it as a static lib.
+    add_library(hem_imgui STATIC
+        ${imgui_SOURCE_DIR}/imgui.cpp
+        ${imgui_SOURCE_DIR}/imgui_draw.cpp
+        ${imgui_SOURCE_DIR}/imgui_tables.cpp
+        ${imgui_SOURCE_DIR}/imgui_widgets.cpp
+        ${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp
+        ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp)
+    target_include_directories(hem_imgui PUBLIC
+        ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends)
+    target_link_libraries(hem_imgui PUBLIC glfw)
+    if(MSVC)
+        target_compile_options(hem_imgui PRIVATE /w)
+    else()
+        target_compile_options(hem_imgui PRIVATE -w)
+    endif()
+
+    target_sources(hem_core PRIVATE src/ui/App.cpp)
+    target_link_libraries(hem_core PUBLIC hem_imgui)
+    find_package(OpenGL REQUIRED)
+    target_link_libraries(hem_core PUBLIC OpenGL::GL)
+    target_compile_definitions(hem_core PUBLIC HEM_BUILD_UI=1)
+endif()
+
 if(HEM_BUILD_AUDIO_IO)
     target_sources(hem_core PRIVATE src/audio/MiniaudioBackend.cpp)
     target_include_directories(hem_core PUBLIC

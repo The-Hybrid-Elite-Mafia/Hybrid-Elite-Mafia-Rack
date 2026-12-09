@@ -12,6 +12,10 @@
 #include "ui/Theme.hpp"
 #include "audio/AudioIo.hpp"
 
+#ifdef HEM_BUILD_UI
+#  include "ui/App.hpp"
+#endif
+
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -23,6 +27,16 @@ int main(int argc, char** argv) {
     std::string root = (argc > 1) ? argv[1] : ".";
     std::string facesDir = root + "/faceplates";
     std::string outDir   = root + "/build/snapshots";
+
+#ifdef HEM_BUILD_UI
+    // Full GUI build: open a GLFW window, play through miniaudio.
+    hem::ui::App app(facesDir);
+    if (!app.init()) {
+        std::fprintf(stderr, "[main] App::init failed, falling back to headless\n");
+    } else {
+        return app.run();
+    }
+#endif
 
     std::error_code ec;
     std::filesystem::create_directories(outDir, ec);
