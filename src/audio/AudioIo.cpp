@@ -11,11 +11,22 @@ namespace hem::audio {
 
 AudioIo::AudioIo(double sampleRate, std::size_t blockSize,
                  hem::ui::EngineGlue& glue, hem::ui::ParamBus& bus)
-    : sr_(sampleRate), block_(blockSize), glue_(glue), bus_(bus) {}
+    : sr_(sampleRate), block_(blockSize),
+      glue_(glue), bus_(bus),
+      capture_(static_cast<int>(sampleRate)) {}
 
 void AudioIo::processBlock(const float* inInterleaved, float* outInterleaved) {
-    (void)inInterleaved;    // live input path arrives with miniaudio
     if (!outInterleaved) return;
+
+    // Live input capture: forward every incoming frame to the capture
+    // buffer, which itself only appends when it has been armed. Armed
+    // state is driven by Track_RecordArm in sync() + EngineGlue below.
+    const bool recording =
+        glue_.transport().state() == hem::Transport::State::Recording;
+    capture_.setArmed(recording && bus_.get(hem::ui::ParamId::Track_RecordArm) >= 0.5f);
+    if (inInterleaved) {
+        capture_.pushInput(inInterleaved, block_, inputChannels_);
+    }
 
     const auto snap = glue_.audioSnapshot();
     const float bpm = std::max(30.0f,

@@ -36,6 +36,8 @@
 #include "ai/AceStepLocalBridge.hpp"
 #include "ai/AceStepTags.hpp"
 
+#include "audio/CaptureBuffer.hpp"
+
 #include "project/BounceEngine.hpp"
 #include "project/HemProject.hpp"
 #include "project/ProjectCommands.hpp"
@@ -825,6 +827,102 @@ void gate_SamplerLoader_WavRoundtripAndDetectRoot() {
     std::remove(path2.c_str());
 }
 
+void gate_AudioIo_LiveInputPipeline() {
+    const int sr = 48000;
+    const std::size_t block = 512;
+    hem::ui::ParamBus   bus;
+    hem::ui::EngineGlue glue(static_cast<double>(sr));
+    glue.sync(bus);
+
+    hem::audio::AudioIo io(sr, block, glue, bus);
+    io.setInputChannels(2);
+
+    // Prepare input block: 440Hz sine, interleaved stereo.
+    std::vector<float> inBuf(block * 2, 0.0f);
+    for (std::size_t i = 0; i < block; ++i) {
+        const float v = 0.5f * std::sin(2.0f * 3.14159265f * 440.0f
+                                        * static_cast<float>(i) / static_cast<float>(sr));
+        inBuf[2*i] = v; inBuf[2*i+1] = v;
+    }
+    std::vector<float> outBuf(block * 2, 0.0f);
+
+    // Stopped + no arm: nothing captured.
+    for (int b = 0; b < 4; ++b) io.processBlock(inBuf.data(), outBuf.data());
+    check(io.capture().framesCaptured() == 0,
+          "AudioIo: no capture when transport is stopped");
+
+    // Recording + armed: frames accumulate in the capture buffer.
+    bus.set(hem::ui::ParamId::Track_RecordArm, 1.0f);
+    bus.fire(hem::ui::ParamId::TransportRecord);
+    glue.sync(bus);
+    for (int b = 0; b < 4; ++b) io.processBlock(inBuf.data(), outBuf.data());
+    check(io.capture().framesCaptured() == 4 * static_cast<std::int64_t>(block),
+          "AudioIo: capture accumulates while recording",
+          "frames=" + std::to_string(io.capture().framesCaptured()));
+
+    // Commit to a track and verify it rendered back out.
+    const int t = glue.timeline().addTrack("Live");
+    const auto n = io.capture().commitToTimeline(glue.timeline(), t, 0);
+    check(n == 4 * static_cast<std::int64_t>(block),
+          "AudioIo: committed take matches captured length");
+    std::vector<float> renderOut(2 * 1024, 0.0f);
+    glue.timeline().renderBlock(0, 1024, renderOut.data());
+    float peak = 0.0f;
+    for (float s : renderOut) peak = std::max(peak, std::fabs(s));
+    check(peak > 0.0f, "AudioIo: captured take plays back",
+          "peak=" + std::to_string(peak));
+}
+
+void gate_CaptureBuffer_RecordAndCommit() {
+    const int sr = 48000;
+    hem::audio::CaptureBuffer cap(sr);
+    hem::Timeline tl(sr);
+    const int tIdx = tl.addTrack("REC");
+
+    // Disarmed: pushing input does nothing.
+    std::vector<float> block(512 * 2, 0.0f);
+    for (std::size_t i = 0; i < 512; ++i) {
+        const float v = 0.5f * std::sin(2.0f * 3.14159265f * 440.0f
+                                        * static_cast<float>(i) / static_cast<float>(sr));
+        block[2*i] = v; block[2*i+1] = v;
+    }
+    cap.pushInput(block.data(), 512, 2);
+    check(cap.framesCaptured() == 0,
+          "CaptureBuffer: disarmed => no capture");
+
+    // Arm and push a few blocks.
+    cap.setArmed(true);
+    for (int b = 0; b < 4; ++b) cap.pushInput(block.data(), 512, 2);
+    check(cap.framesCaptured() == 4 * 512,
+          "CaptureBuffer: armed appends every block",
+          "frames=" + std::to_string(cap.framesCaptured()));
+
+    // Commit onto the track at sample 100.
+    const auto n = cap.commitToTimeline(tl, tIdx, 100);
+    check(n == 4 * 512,
+          "CaptureBuffer: commit returns full length",
+          "n=" + std::to_string(n));
+    check(tl.track(tIdx).clips().size() == 1,
+          "CaptureBuffer: clip installed on track");
+    check(cap.framesCaptured() == 0,
+          "CaptureBuffer: drained after commit");
+
+    // Render block covering the clip -- must be non-silent.
+    std::vector<float> out(2 * 1024, 0.0f);
+    tl.renderBlock(0, 1024, out.data());
+    float energy = 0.0f;
+    for (int i = 100; i < 1024; ++i) energy += std::fabs(out[2*i]);
+    check(energy > 10.0f,
+          "CaptureBuffer: committed clip plays back",
+          "energy=" + std::to_string(energy));
+
+    // Discard clears pending take without committing.
+    cap.pushInput(block.data(), 512, 2);
+    check(cap.framesCaptured() == 512, "CaptureBuffer: fresh take");
+    cap.discard();
+    check(cap.framesCaptured() == 0, "CaptureBuffer: discard clears take");
+}
+
 void gate_ProjectCommands_Dispatch() {
     hem::ui::ParamBus   bus;
     hem::ui::EngineGlue glue(48000.0);
@@ -1083,6 +1181,8 @@ int main() {
     gate_BounceEngine_MasterAndStems();
     gate_Timeline_ImportAndRender();
     gate_ProjectCommands_Dispatch();
+    gate_CaptureBuffer_RecordAndCommit();
+    gate_AudioIo_LiveInputPipeline();
 
     std::printf("---------------------------------------------------------------\n");
     std::printf("Results: %d passed, %d failed\n", g_passes, g_fails);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "audio/CaptureBuffer.hpp"
 #include "ui/EngineGlue.hpp"
 #include "ui/ParamBus.hpp"
 
@@ -34,6 +35,14 @@ public:
     // Monotonic frame counter -- useful for tests.
     std::uint64_t framesWritten() const noexcept { return written_; }
 
+    // Live input capture. The miniaudio backend calls processBlock() with
+    // interleaved input frames; AudioIo forwards them to the CaptureBuffer
+    // iff the transport is currently Recording.
+    CaptureBuffer&       capture()       noexcept { return capture_; }
+    const CaptureBuffer& capture() const noexcept { return capture_; }
+    void setInputChannels(int ch)   noexcept { inputChannels_ = ch; }
+    int  inputChannels() const      noexcept { return inputChannels_; }
+
 private:
     double                 sr_;
     std::size_t            block_;
@@ -44,6 +53,9 @@ private:
     // Scratch for the beat engine's tick accumulator.
     double                 beatAccumSec_ = 0.0;
     int                    beatStep_     = 0;
+
+    CaptureBuffer          capture_;
+    int                    inputChannels_ = 2;
 };
 
 } // namespace hem::audio

@@ -90,6 +90,7 @@ add_library(hem_core STATIC
     src/ui/EngineGlue.cpp
 
     src/audio/AudioIo.cpp
+    src/audio/CaptureBuffer.cpp
 )
 
 if(HEM_BUILD_UI)

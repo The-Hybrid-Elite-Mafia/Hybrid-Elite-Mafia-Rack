@@ -85,6 +85,7 @@ enum class ParamId : int {
     Track_Mute                      = 123,
     Track_Solo                      = 124,
     Track_PhaseInvert               = 125,
+    Track_RecordArm                 = 132,
     Track_Vst3Slot1                 = 126,
     Track_Vst3Slot2                 = 127,
     Track_Vst3Slot3                 = 128,
