@@ -1,0 +1,63 @@
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+      - 'v*.*.*-alpha*'
+      - 'v*.*.*-beta*'
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Configure
+        shell: pwsh
+        run: cmake -S . -B build -G "Ninja" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DHEM_BUILD_TESTS=ON -DHEM_BUILD_AUDIO_IO=ON -DHEM_BUILD_UI=ON
+      - name: Build
+        shell: pwsh
+        run: cmake --build build --config Release -j
+      - name: forge_verification
+        shell: pwsh
+        run: .\build\forge_verification.exe
+      - name: Stage distributable
+        shell: pwsh
+        run: |
+          $stage = "dist\HybridEliteMafia-RiffForgeStudio"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item build\HybridEliteMafia_RiffForgeStudio.exe $stage\
+          Copy-Item -Recurse faceplates\clean_plates $stage\faceplates\clean_plates
+          Copy-Item -Recurse faceplates\sprites      $stage\faceplates\sprites
+          $vc = Get-ChildItem -Path "$env:VCINSTALLDIR\Redist\MSVC" -Directory | Sort-Object Name -Descending | Select-Object -First 1
+          if ($vc) {
+            Copy-Item "$($vc.FullName)\x64\Microsoft.VC*.CRT\*.dll" $stage\ -ErrorAction SilentlyContinue
+          }
+          Copy-Item README.md $stage\README.md -ErrorAction SilentlyContinue
+          Compress-Archive -Path $stage\* -DestinationPath HybridEliteMafia_RiffForgeStudio-${{ github.ref_name }}-win-x64.zip -Force
+      - name: Upload release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: HybridEliteMafia_RiffForgeStudio-${{ github.ref_name }}-win-x64
+          path: HybridEliteMafia_RiffForgeStudio-${{ github.ref_name }}-win-x64.zip
+          if-no-files-found: error
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "RiffForge Studio ${{ github.ref_name }}"
+          body: |
+            Hybrid Elite Mafia — RiffForge Studio ${{ github.ref_name }}
+
+            Windows x64 build. Unzip and double-click `HybridEliteMafia_RiffForgeStudio.exe`.
+            100% offline. No telemetry. No cloud. No installer required.
+
+            See README.md inside the ZIP for first-run notes.
+          files: HybridEliteMafia_RiffForgeStudio-${{ github.ref_name }}-win-x64.zip
+          draft: false
+          prerelease: ${{ contains(github.ref_name, '-alpha') || contains(github.ref_name, '-beta') }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

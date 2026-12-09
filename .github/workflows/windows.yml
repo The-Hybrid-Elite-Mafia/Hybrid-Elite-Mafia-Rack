@@ -1,0 +1,45 @@
+name: windows
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Configure
+        shell: pwsh
+        run: cmake -S . -B build -G "Ninja" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DHEM_BUILD_TESTS=ON -DHEM_BUILD_AUDIO_IO=ON -DHEM_BUILD_UI=ON
+      - name: Build
+        shell: pwsh
+        run: cmake --build build --config Release -j
+      - name: forge_verification
+        shell: pwsh
+        run: .\build\forge_verification.exe
+      - name: Stage distributable
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist\HybridEliteMafia-RiffForgeStudio
+          Copy-Item build\HybridEliteMafia_RiffForgeStudio.exe dist\HybridEliteMafia-RiffForgeStudio\
+          Copy-Item -Recurse faceplates\clean_plates dist\HybridEliteMafia-RiffForgeStudio\faceplates\clean_plates
+          Copy-Item -Recurse faceplates\sprites      dist\HybridEliteMafia-RiffForgeStudio\faceplates\sprites
+          # Bundle MSVC runtime side-by-side
+          $vc = Get-ChildItem -Path "$env:VCINSTALLDIR\Redist\MSVC" -Directory | Sort-Object Name -Descending | Select-Object -First 1
+          if ($vc) {
+            Copy-Item "$($vc.FullName)\x64\Microsoft.VC*.CRT\*.dll" dist\HybridEliteMafia-RiffForgeStudio\ -ErrorAction SilentlyContinue
+          }
+          Copy-Item README.md dist\HybridEliteMafia-RiffForgeStudio\README.md -ErrorAction SilentlyContinue
+      - name: Upload Windows build
+        uses: actions/upload-artifact@v4
+        with:
+          name: HybridEliteMafia_RiffForgeStudio-win-x64
+          path: dist/HybridEliteMafia-RiffForgeStudio/
+          if-no-files-found: error
