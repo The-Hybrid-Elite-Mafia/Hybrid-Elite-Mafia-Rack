@@ -19,7 +19,7 @@ option(HEM_BUILD_TESTS       "Build forge_verification test suite"             O
 option(HEM_ENABLE_AVX2       "Enable AVX2 code paths when supported"           ON)
 option(HEM_BUILD_UI          "Build the ImGui/GLFW/OpenGL UI (Windows only)"   OFF)
 option(HEM_BUILD_VST3        "Build the VST3 host (Windows only)"              OFF)
-option(HEM_BUILD_AUDIO_IO    "Build the miniaudio WASAPI/ASIO backend"         OFF)
+option(HEM_BUILD_AUDIO_IO    "Build the miniaudio WASAPI/ASIO backend"         ON)
 option(HEM_GENERATE_ASSETS   "Run the asset generator during build"            ON)
 
 # --- Compiler warnings ----------------------------------------------------
@@ -86,6 +86,30 @@ add_library(hem_core STATIC
 
     src/audio/AudioIo.cpp
 )
+
+if(HEM_BUILD_AUDIO_IO)
+    target_sources(hem_core PRIVATE src/audio/MiniaudioBackend.cpp)
+    target_include_directories(hem_core PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/third_party/miniaudio)
+    target_compile_definitions(hem_core PUBLIC HEM_HAS_MINIAUDIO=1)
+    # Silence third-party warnings only on the miniaudio TU.
+    if(MSVC)
+        set_source_files_properties(src/audio/MiniaudioBackend.cpp
+            PROPERTIES COMPILE_OPTIONS "/w")
+    else()
+        set_source_files_properties(src/audio/MiniaudioBackend.cpp
+            PROPERTIES COMPILE_OPTIONS "-w")
+    endif()
+    if(UNIX AND NOT APPLE)
+        find_package(Threads REQUIRED)
+        target_link_libraries(hem_core PUBLIC Threads::Threads ${CMAKE_DL_LIBS} m)
+    elseif(APPLE)
+        target_link_libraries(hem_core PUBLIC "-framework CoreAudio"
+                                              "-framework CoreFoundation"
+                                              "-framework AudioToolbox"
+                                              "-framework AudioUnit")
+    endif()
+endif()
 target_include_directories(hem_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/tools)
