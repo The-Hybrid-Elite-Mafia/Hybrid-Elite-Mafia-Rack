@@ -37,6 +37,8 @@ void AudioIo::processBlock(const float* inInterleaved, float* outInterleaved) {
     const bool transportPlaying =
         glue_.transport().state() == hem::Transport::State::Playing ||
         glue_.transport().state() == hem::Transport::State::Recording;
+    const bool metronomeOn =
+        bus_.get(hem::ui::ParamId::TransportMetronome) >= 0.5f;
 
     // Pre-render this block of the multi-track timeline (always-on; muted
     // tracks and empty tracks cost ~0). Uses the audio thread's monotonic
@@ -56,6 +58,13 @@ void AudioIo::processBlock(const float* inInterleaved, float* outInterleaved) {
         if (beatAccumSec_ >= stepSec) {
             beatAccumSec_ -= stepSec;
             beatStep_ = (beatStep_ + 1) % 32;
+            // Metronome: click every quarter (step % 4 == 0), accent on bar.
+            if (metronomeOn && (beatStep_ % 4) == 0) {
+                const bool accent = (beatStep_ == 0);
+                clickFreq_   = accent ? 2000.0f : 1000.0f;
+                clickPhase_  = 0.0f;
+                clickRemain_ = static_cast<int>(sr_ * 0.025);  // 25 ms
+            }
 
             const auto& r808    = bp.row(hem::midi::DrumLane::Deep808Sub);
             const auto& rBanjo  = bp.row(hem::midi::DrumLane::BanjoRoll);
@@ -79,13 +88,27 @@ void AudioIo::processBlock(const float* inInterleaved, float* outInterleaved) {
         mono += glue_.bowed().process();
         mono *= 0.33f;
 
+        // Metronome click.
+        float click = 0.0f;
+        if (clickRemain_ > 0) {
+            const float env = static_cast<float>(clickRemain_)
+                            / (static_cast<float>(sr_) * 0.025f);
+            click = 0.35f * env * std::sin(clickPhase_);
+            clickPhase_ += 2.0f * 3.14159265f * clickFreq_
+                        / static_cast<float>(sr_);
+            if (clickPhase_ > 6.2831853f) clickPhase_ -= 6.2831853f;
+            --clickRemain_;
+        }
+
         if (snap.trackMute)        mono = 0.0f;
         if (snap.trackPhaseInvert) mono = -mono;
 
         float l = mono * snap.trackFader * snap.masterGain
-                + tlBuf[2 * i    ] * snap.masterGain;
+                + tlBuf[2 * i    ] * snap.masterGain
+                + click * snap.masterGain;
         float r = mono * snap.trackFader * snap.masterGain
-                + tlBuf[2 * i + 1] * snap.masterGain;
+                + tlBuf[2 * i + 1] * snap.masterGain
+                + click * snap.masterGain;
 
         const float mid  = 0.5f * (l + r);
         const float side = 0.5f * (l - r) * snap.stereoWidth;

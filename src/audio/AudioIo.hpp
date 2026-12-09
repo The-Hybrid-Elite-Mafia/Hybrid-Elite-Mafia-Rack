@@ -56,6 +56,11 @@ private:
 
     CaptureBuffer          capture_;
     int                    inputChannels_ = 2;
+
+    // Metronome state.
+    float                  clickFreq_   = 1000.0f;
+    float                  clickPhase_  = 0.0f;
+    int                    clickRemain_ = 0;
 };
 
 } // namespace hem::audio

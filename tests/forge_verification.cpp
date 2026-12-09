@@ -827,6 +827,46 @@ void gate_SamplerLoader_WavRoundtripAndDetectRoot() {
     std::remove(path2.c_str());
 }
 
+void gate_AudioIo_MetronomeClicks() {
+    const int sr = 48000;
+    const std::size_t block = 1024;
+    hem::ui::ParamBus   bus;
+    hem::ui::EngineGlue glue(static_cast<double>(sr));
+    glue.sync(bus);
+
+    // Silence the beat pattern so the metronome is the only sound source.
+    for (int lane = 0; lane < hem::midi::kDrumLanes; ++lane) {
+        auto& row = glue.beatPattern().row(static_cast<hem::midi::DrumLane>(lane));
+        for (auto& s : row.steps) s.on = false;
+    }
+
+    hem::audio::AudioIo io(sr, block, glue, bus);
+
+    // Playing + metronome off: silence.
+    bus.fire(hem::ui::ParamId::TransportPlay);
+    glue.sync(bus);
+    std::vector<float> out(block * 2, 0.0f);
+    float peakOff = 0.0f;
+    for (int b = 0; b < 8; ++b) {
+        io.processBlock(nullptr, out.data());
+        for (float s : out) peakOff = std::max(peakOff, std::fabs(s));
+    }
+    check(peakOff < 1e-5f,
+          "Metronome off + beats off => silence",
+          "peak=" + std::to_string(peakOff));
+
+    // Metronome on: should produce audible clicks within ~1 second.
+    bus.set(hem::ui::ParamId::TransportMetronome, 1.0f);
+    float peakOn = 0.0f;
+    for (int b = 0; b < 48; ++b) {   // ~1 second at 48kHz / 1024
+        io.processBlock(nullptr, out.data());
+        for (float s : out) peakOn = std::max(peakOn, std::fabs(s));
+    }
+    check(peakOn > 0.05f,
+          "Metronome on => audible clicks",
+          "peak=" + std::to_string(peakOn));
+}
+
 void gate_AudioIo_LiveInputPipeline() {
     const int sr = 48000;
     const std::size_t block = 512;
@@ -1294,6 +1334,7 @@ int main() {
     gate_HemProject_ClipRoundtrip();
     gate_CaptureBuffer_RecordAndCommit();
     gate_AudioIo_LiveInputPipeline();
+    gate_AudioIo_MetronomeClicks();
 
     std::printf("---------------------------------------------------------------\n");
     std::printf("Results: %d passed, %d failed\n", g_passes, g_fails);
