@@ -118,10 +118,18 @@ def github_remote_check(repo_dir: Path) -> tuple[bool, str]:
 # --------- C++ parser ----------
 
 PARAMINFO_RE = re.compile(
-    r'\{\s*"([A-Za-z0-9_\-]+)"\s*,\s*"([^"]+)"\s*,\s*"([^"]*)"\s*,'
+    # Accept adjacent string-literal concatenation: "bass" "_flavour" is one token in C++.
+    r'\{\s*((?:"[A-Za-z0-9_\-]*"\s*)+)\s*,\s*((?:"[^"]*"\s*)+)\s*,\s*"([^"]*)"\s*,'
     r'\s*([-+0-9.eEf]+)\s*,\s*([-+0-9.eEf]+)\s*,\s*([-+0-9.eEf]+)\s*(?:,\s*([A-Za-z:]+))?'
     r'[^}]*\}'
 )
+
+
+_STR_PART = re.compile(r'"([^"]*)"')
+
+
+def _concat_strs(token: str) -> str:
+    return "".join(m.group(1) for m in _STR_PART.finditer(token))
 
 ADD_RE = re.compile(
     r'add[A-Za-z]*\s*\([^,]+,\s*"([A-Za-z0-9_\-]+)"\s*,\s*"([^"]+)"\s*,\s*"([^"]*)"\s*,'
@@ -139,6 +147,9 @@ METER_ARRAY_RE = re.compile(
 
 PARAM_ARRAY_RE = re.compile(r'ParamInfo\s+[A-Za-z0-9_]+\s*\[[^\]]*\]\s*=\s*\{(.*?)\};', re.DOTALL)
 
+# Ground-truth parameter count: the kCount sentinel inside an enum.
+KCOUNT_RE = re.compile(r'enum\s+\w+\s*(?::\s*\w+\s*)?\{([^}]*kCount[^}]*)\}', re.DOTALL)
+
 
 def _f(s: str) -> float | None:
     """Parse a C++ numeric literal. Returns None if the token is not a pure number
@@ -152,11 +163,40 @@ def _f(s: str) -> float | None:
         return None
 
 
-def parse_cpp(path: Path) -> tuple[list[Param], list[Meter]]:
+def count_enum_params(text: str) -> int | None:
+    """Count the parameters declared in `enum ... { ... kCount };`
+    (counts identifiers before kCount; handles explicit `= N` on any entry)."""
+    m = KCOUNT_RE.search(text)
+    if not m:
+        return None
+    body = m.group(1)
+    # Strip comments and whitespace.
+    body = re.sub(r'//[^\n]*', '', body)
+    body = re.sub(r'/\*.*?\*/', '', body, flags=re.DOTALL)
+    # Split on commas at depth 0.
+    tokens = [t.strip() for t in body.split(',') if t.strip()]
+    pos = 0
+    for tok in tokens:
+        name = tok.split('=')[0].strip()
+        if name == 'kCount':
+            return pos
+        if '=' in tok:
+            val = tok.split('=', 1)[1].strip()
+            try:
+                pos = int(val, 0)
+            except ValueError:
+                pos += 1
+        else:
+            pos += 1
+    return None
+
+
+def parse_cpp(path: Path) -> tuple[list[Param], list[Meter], int | None]:
     text = path.read_text(encoding="utf-8", errors="ignore")
     plugin = path.stem
     params: list[Param] = []
     meters: list[Meter] = []
+    enum_count = count_enum_params(text)
 
     def _mk(pid, name, unit, mn, mx, df, tp) -> Param | None:
         a, b, c = _f(mn), _f(mx), _f(df)
@@ -171,7 +211,11 @@ def parse_cpp(path: Path) -> tuple[list[Param], list[Meter]]:
     for m in PARAM_ARRAY_RE.finditer(text):
         block = m.group(1)
         for row in PARAMINFO_RE.finditer(block):
-            pid, name, unit, mn, mx, df, tp = row.groups()
+            pid_tok, name_tok, unit, mn, mx, df, tp = row.groups()
+            pid = _concat_strs(pid_tok)
+            name = _concat_strs(name_tok)
+            if not pid:
+                continue
             p = _mk(pid, name, unit, mn, mx, df, tp)
             if p is not None:
                 params.append(p)
@@ -203,7 +247,7 @@ def parse_cpp(path: Path) -> tuple[list[Param], list[Meter]]:
             continue
         seen_p.add(k)
         dedup_p.append(p)
-    return dedup_p, meters
+    return dedup_p, meters, enum_count
 
 
 # --------- parameter validation ----------
@@ -378,16 +422,42 @@ def main() -> int:
 
     params: list[Param] = []
     meters: list[Meter] = []
+    enum_counts: dict[str, int] = {}
     for cpp in (rack / "rackfx" / "src").rglob("*.cpp"):
-        p, m = parse_cpp(cpp)
+        p, m, ec = parse_cpp(cpp)
         params.extend(p)
         meters.extend(m)
+        if ec is not None:
+            enum_counts[cpp.stem] = ec
+
+    # Wiring-gap finding: if enum says N params but regex found fewer,
+    # the delta is macro-expanded params the regex missed.
+    regex_counts: dict[str, int] = {}
+    for p in params:
+        regex_counts[p.plugin] = regex_counts.get(p.plugin, 0) + 1
+    wiring_gaps: list[Finding] = []
+    for plugin, ec in enum_counts.items():
+        rc = regex_counts.get(plugin, 0)
+        if rc < ec:
+            wiring_gaps.append(Finding(
+                "INFO", "parser_gap", plugin,
+                f"enum kCount={ec}, regex parsed {rc} (delta={ec - rc} from HEM_* macros)"
+            ))
 
     findings = validate_params(params) + validate_meters(meters)
     findings += synthetic_meter_probe()
     findings += check_ui_assets(rack)
+    findings += wiring_gaps
 
     write_reports(args.out, params, meters, findings)
+
+    # Attach enum counts to the JSON for the inventory tool.
+    jpath = args.out / "hem_gatekeeper_report.json"
+    data = json.loads(jpath.read_text(encoding="utf-8"))
+    data["enum_counts"] = enum_counts
+    data["regex_counts"] = regex_counts
+    jpath.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
     return print_table(findings, params, meters)
 
 
