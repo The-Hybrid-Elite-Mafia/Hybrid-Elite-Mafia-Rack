@@ -176,6 +176,14 @@ std::string dispatchFileCommands(hem::ui::EngineGlue& glue,
         return "[FILE] Bounce FAILED to " + path;
     }
 
+    if (bus.consume(hem::ui::ParamId::FileExportStems)) {
+        const std::string stemDir =
+            projectDir + "/" + timestampedName("stems", "");
+        std::filesystem::create_directories(stemDir, ec);
+        const int n = bounceTimelineStemsToDir(glue, bus, stemDir, 8.0);
+        return "[FILE] Exported " + std::to_string(n) + " track stem(s) -> " + stemDir;
+    }
+
     if (bus.consume(hem::ui::ParamId::FileImportStems)) {
         // Placeholder: import every .wav in projectDir onto fresh tracks
         // at Bar 1. Real IFileDialog hook lands on Windows.

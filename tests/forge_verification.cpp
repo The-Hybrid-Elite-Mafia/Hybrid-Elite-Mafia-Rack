@@ -1016,6 +1016,44 @@ void gate_ProjectCommands_Dispatch() {
     check(wavCount >= 1, "ProjectCommands: wrote a .wav",
           "count=" + std::to_string(wavCount));
 
+    // FileExportStems: build 2 timeline tracks with distinct clips, then
+    // export and assert 2 WAV files landed in the stem subdir.
+    {
+        const int sr = 48000;
+        hem::project::WavBuffer syn;
+        syn.sampleRate  = sr;
+        syn.numChannels = 1;
+        syn.channels.assign(1, std::vector<float>(sr / 4, 0.0f));
+        for (int i = 0; i < sr / 4; ++i)
+            syn.channels[0][static_cast<std::size_t>(i)] =
+                0.5f * std::sin(2.0f * 3.14159265f * 220.0f
+                                * static_cast<float>(i) / static_cast<float>(sr));
+        const std::string synPath = "build/_pc_syn.wav";
+        hem::project::writeWav(synPath, syn, hem::project::WavFormat::Float32);
+        glue.timeline().addTrack("A");
+        glue.timeline().addTrack("B");
+        glue.timeline().importWav(0, synPath, 0);
+        glue.timeline().importWav(1, synPath, 0);
+        bus.fire(hem::ui::ParamId::FileExportStems);
+        auto exportMsg = hem::project::dispatchFileCommands(glue, bus, dir);
+        check(exportMsg.find("2 track stem") != std::string::npos,
+              "ProjectCommands: ExportStems counts timeline tracks",
+              exportMsg);
+        int stemDirs = 0, wavs = 0;
+        for (auto& de : std::filesystem::directory_iterator(dir, ec)) {
+            if (de.is_directory() &&
+                de.path().filename().string().rfind("stems_", 0) == 0) {
+                ++stemDirs;
+                for (auto& f : std::filesystem::directory_iterator(de.path(), ec))
+                    if (f.path().extension() == ".wav") ++wavs;
+            }
+        }
+        check(stemDirs >= 1 && wavs >= 2,
+              "ProjectCommands: exported stem dir has >= 2 WAVs",
+              "dirs=" + std::to_string(stemDirs) + " wavs=" + std::to_string(wavs));
+        std::remove(synPath.c_str());
+    }
+
     // FileSave -> .hemproj appears.
     bus.set(hem::ui::ParamId::SessionBpm, 150.0f);
     bus.fire(hem::ui::ParamId::FileSave);

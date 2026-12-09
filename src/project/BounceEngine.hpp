@@ -29,4 +29,14 @@ bool bounceStemsToDir(hem::ui::EngineGlue& glue,
                       double seconds,
                       WavFormat fmt = WavFormat::Float32);
 
+// Bounce each Timeline track separately as its own stereo WAV file,
+// `NN_<track-name>.wav`. Beat-engine lanes are silenced for every pass
+// so only each track's own clips end up in its stem. Returns the number
+// of stems written. Zero means there were no Timeline tracks.
+int bounceTimelineStemsToDir(hem::ui::EngineGlue& glue,
+                             hem::ui::ParamBus&   bus,
+                             const std::string&   outDir,
+                             double               seconds,
+                             WavFormat            fmt = WavFormat::Float32);
+
 } // namespace hem::project
