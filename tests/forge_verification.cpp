@@ -38,6 +38,7 @@
 
 #include "project/BounceEngine.hpp"
 #include "project/HemProject.hpp"
+#include "project/ProjectCommands.hpp"
 #include "project/WavIo.hpp"
 
 #include "ui/ControlManifest.hpp"
@@ -824,6 +825,57 @@ void gate_SamplerLoader_WavRoundtripAndDetectRoot() {
     std::remove(path2.c_str());
 }
 
+void gate_ProjectCommands_Dispatch() {
+    hem::ui::ParamBus   bus;
+    hem::ui::EngineGlue glue(48000.0);
+    glue.sync(bus);
+    const std::string dir = "build/_pcmds";
+    std::error_code ec; std::filesystem::create_directories(dir, ec);
+
+    // Prime: add a beat so the bounce is non-silent.
+    glue.beatPattern().row(hem::midi::DrumLane::Deep808Sub).steps[0].on = true;
+
+    // FileBounceMaster -> wav file appears.
+    bus.fire(hem::ui::ParamId::FileBounceMaster);
+    auto msg = hem::project::dispatchFileCommands(glue, bus, dir);
+    check(msg.find("Bounced") != std::string::npos,
+          "ProjectCommands: Bounce reports success", msg);
+    int wavCount = 0;
+    for (auto& de : std::filesystem::directory_iterator(dir, ec))
+        if (de.path().extension() == ".wav") ++wavCount;
+    check(wavCount >= 1, "ProjectCommands: wrote a .wav",
+          "count=" + std::to_string(wavCount));
+
+    // FileSave -> .hemproj appears.
+    bus.set(hem::ui::ParamId::SessionBpm, 150.0f);
+    bus.fire(hem::ui::ParamId::FileSave);
+    msg = hem::project::dispatchFileCommands(glue, bus, dir);
+    check(msg.find("Saved") != std::string::npos,
+          "ProjectCommands: Save reports success", msg);
+    int projCount = 0;
+    for (auto& de : std::filesystem::directory_iterator(dir, ec))
+        if (de.path().extension() == ".hemproj") ++projCount;
+    check(projCount >= 1, "ProjectCommands: wrote a .hemproj");
+
+    // FileOpen -> BPM recovered from the saved project.
+    bus.set(hem::ui::ParamId::SessionBpm, 120.0f);
+    bus.fire(hem::ui::ParamId::FileOpen);
+    msg = hem::project::dispatchFileCommands(glue, bus, dir);
+    check(msg.find("Opened") != std::string::npos,
+          "ProjectCommands: Open reports success", msg);
+    const float bpm = bus.get(hem::ui::ParamId::SessionBpm);
+    check(std::fabs(bpm - 150.0f) < 0.5f,
+          "ProjectCommands: Open restored BPM",
+          "bpm=" + std::to_string(bpm));
+
+    // Nothing fired this tick -> empty string, no side-effect.
+    msg = hem::project::dispatchFileCommands(glue, bus, dir);
+    check(msg.empty(),
+          "ProjectCommands: no action when no trigger fired");
+
+    std::filesystem::remove_all(dir, ec);
+}
+
 void gate_Timeline_ImportAndRender() {
     // Build a 1-second 440 Hz mono WAV, import it onto a track at
     // start sample 1000, and prove the timeline renders silence before
@@ -1030,6 +1082,7 @@ int main() {
     gate_AudioToMidiJob_FileRoundtrip();
     gate_BounceEngine_MasterAndStems();
     gate_Timeline_ImportAndRender();
+    gate_ProjectCommands_Dispatch();
 
     std::printf("---------------------------------------------------------------\n");
     std::printf("Results: %d passed, %d failed\n", g_passes, g_fails);

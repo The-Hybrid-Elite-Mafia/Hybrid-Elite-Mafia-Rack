@@ -11,6 +11,7 @@
 #include "ui/ControlManifest.hpp"
 #include "ui/Theme.hpp"
 #include "audio/AudioIo.hpp"
+#include "project/ProjectCommands.hpp"
 
 #ifdef HEM_BUILD_UI
 #  include "ui/App.hpp"
@@ -82,6 +83,13 @@ int main(int argc, char** argv) {
     std::printf("[main] audio: %llu frames processed, peak = %.3f\n",
                 static_cast<unsigned long long>(io.framesWritten()),
                 static_cast<double>(peak));
+
+    // Demonstrate the file-op pipeline: fire a bounce and show the path.
+    glue.beatPattern().row(hem::midi::DrumLane::Deep808Sub).steps[0].on = true;
+    bus.fire(hem::ui::ParamId::FileBounceMaster);
+    const std::string msg = hem::project::dispatchFileCommands(
+        glue, bus, root + "/build/projects");
+    if (!msg.empty()) std::printf("%s\n", msg.c_str());
 
     std::puts("[main] done.");
     return 0;

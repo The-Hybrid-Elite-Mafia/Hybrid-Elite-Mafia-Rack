@@ -6,6 +6,7 @@
 #include "ui/Theme.hpp"
 #include "audio/AudioIo.hpp"
 #include "audio/MiniaudioBackend.hpp"
+#include "project/ProjectCommands.hpp"
 
 #include <GLFW/glfw3.h>
 #include <imgui.h>
@@ -33,6 +34,8 @@ struct App::Impl {
     std::unique_ptr<hem::audio::AudioIo> io;
     std::unique_ptr<hem::audio::MiniaudioBackend> backend;
     bool                        prevMouseDown = false;
+    std::string                 projectDir   = "./projects";
+    std::string                 statusLine;
 };
 
 App::App(std::string faceplatesRoot)
@@ -98,6 +101,11 @@ int App::run() {
 
         // UI-side sync
         impl_->glue->sync(impl_->bus);
+
+        // Top-strip file ops: BOUNCE MASTER / SAVE / OPEN / NEW / IMPORT.
+        auto cmd = hem::project::dispatchFileCommands(
+            *impl_->glue, impl_->bus, impl_->projectDir);
+        if (!cmd.empty()) impl_->statusLine = std::move(cmd);
 
         // Paint the current tab into the pixel buffer.
         impl_->renderer->paintTab(impl_->currentTab, impl_->bus, impl_->fb);
@@ -167,6 +175,19 @@ int App::run() {
             if (ImGui::Button(names[i])) impl_->currentTab = all[i];
         }
         ImGui::End();
+
+        // Status strip.
+        if (!impl_->statusLine.empty()) {
+            ImGui::SetNextWindowPos(
+                ImVec2(10.0f, static_cast<float>(winH) - 40.0f));
+            ImGui::SetNextWindowBgAlpha(0.6f);
+            ImGui::Begin("Status", nullptr,
+                         ImGuiWindowFlags_NoTitleBar |
+                         ImGuiWindowFlags_AlwaysAutoResize |
+                         ImGuiWindowFlags_NoMove);
+            ImGui::TextUnformatted(impl_->statusLine.c_str());
+            ImGui::End();
+        }
 
         ImGui::Render();
         glViewport(0, 0, winW, winH);
