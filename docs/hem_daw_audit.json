@@ -1,0 +1,56 @@
+{
+  "platform": "Linux 6.18.44-fc-v1422",
+  "daws": [
+    {
+      "name": "FL Studio",
+      "installed": false,
+      "exe": "",
+      "scan_paths": [],
+      "blacklist_entries": []
+    },
+    {
+      "name": "Reaper",
+      "installed": false,
+      "exe": "",
+      "scan_paths": [],
+      "blacklist_entries": []
+    },
+    {
+      "name": "Ableton Live",
+      "installed": false,
+      "exe": "",
+      "scan_paths": [],
+      "blacklist_entries": []
+    },
+    {
+      "name": "Cubase",
+      "installed": false,
+      "exe": "",
+      "scan_paths": [],
+      "blacklist_entries": []
+    },
+    {
+      "name": "Studio One",
+      "installed": false,
+      "exe": "",
+      "scan_paths": [],
+      "blacklist_entries": []
+    },
+    {
+      "name": "HEM Studio Suite",
+      "installed": false,
+      "exe": "",
+      "scan_paths": [],
+      "blacklist_entries": []
+    }
+  ],
+  "vst3_bundles": [],
+  "findings": [
+    {
+      "level": "INFO",
+      "kind": "platform",
+      "where": "daws",
+      "detail": "running on Linux - Windows DAW scan is a no-op here"
+    }
+  ]
+}
