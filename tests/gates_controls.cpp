@@ -575,7 +575,14 @@ void gate_Mixer_StripsShapeTheirOwnTrack() {
         prev = during[i];
     }
     const auto after = rig.render(512);
-    check(worst < 0.2f * c / 400.0f && near(after[0], 0.1f * c) && near(after[after.size() - 2], 0.1f * c),
+    // The master limiter delays everything by its look-ahead, so the ramp
+    // straddles `during` and `after`: check the steps across both.
+    for (std::size_t i = 0; i < after.size(); i += 2) {
+        worst = std::max(worst, std::fabs(after[i] - prev));
+        prev = after[i];
+    }
+    const auto lat = static_cast<std::size_t>(rig.io.latencyFrames());
+    check(worst < 0.2f * c / 400.0f && near(after[2 * lat], 0.1f * c) && near(after[after.size() - 2], 0.1f * c),
           "Mixer: mute fades out over one block with no step (no click)",
           "largest step=" + std::to_string(worst));
 

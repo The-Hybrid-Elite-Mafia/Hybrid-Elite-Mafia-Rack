@@ -15,7 +15,9 @@ AudioIo::AudioIo(double sampleRate, std::size_t blockSize,
     : sr_(sampleRate), block_(std::max<std::size_t>(blockSize, 1)),
       glue_(glue), bus_(bus), mode_(mode),
       tlScratch_(block_ * 2, 0.0f),
-      capture_(static_cast<int>(sampleRate)) {}
+      capture_(static_cast<int>(sampleRate)) {
+    limiter_.prepare(sr_);
+}
 
 void AudioIo::processBlock(const float* inInterleaved, float* outInterleaved) noexcept {
     process(inInterleaved, outInterleaved, block_);
@@ -141,6 +143,19 @@ void AudioIo::renderChunk(const float* inInterleaved, float* outInterleaved,
         if (wasRolling_) stopVoices();
         wasRolling_ = false;
         std::fill(outInterleaved, outInterleaved + 2 * n, 0.0f);
+        // Let the limiter's delay line play out the end of the fade.
+        if (drainRemain_ > 0) {
+            const float mon = (mode_ == Mode::Live) ? prevMonitor_ : 1.0f;
+            const std::size_t d = std::min(n, static_cast<std::size_t>(drainRemain_));
+            for (std::size_t i = 0; i < d; ++i) {
+                float l = 0.0f, r = 0.0f;
+                limiter_.processFrame(l, r);
+                outInterleaved[2 * i    ] = l * mon;
+                outInterleaved[2 * i + 1] = r * mon;
+            }
+            drainRemain_ -= static_cast<int>(d);
+            if (drainRemain_ == 0) limiter_.reset();
+        }
         written_ += n;
         return;
     }
@@ -178,16 +193,19 @@ void AudioIo::renderChunk(const float* inInterleaved, float* outInterleaved,
     // Centre = unity per side for the mono beat, as before panning existed.
     beatL *= 1.41421356f;
     beatR *= 1.41421356f;
-    float master = snap.masterGain * (snap.masterPolarity ? -1.0f : 1.0f);
-    if (mode_ == Mode::Live) master *= snap.monitorGain;
+    const float master  = snap.masterGain * (snap.masterPolarity ? -1.0f : 1.0f);
+    // Monitor level: after the limiter, live output only, never bounced.
+    const float monitor = (mode_ == Mode::Live) ? snap.monitorGain : 1.0f;
     if (!haveBusPrev_) {
         prevBeatL_ = beatL; prevBeatR_ = beatR; prevMaster_ = master;
+        prevMonitor_ = monitor;
         haveBusPrev_ = true;
     }
     const float invN = 1.0f / static_cast<float>(n);
     const float dBeatL  = (beatL  - prevBeatL_)  * invN;
     const float dBeatR  = (beatR  - prevBeatR_)  * invN;
     const float dMaster = (master - prevMaster_) * invN;
+    const float dMon    = (monitor - prevMonitor_) * invN;
 
     const auto& r808    = bp.row(hem::midi::DrumLane::Deep808Sub);
     const auto& rBanjo  = bp.row(hem::midi::DrumLane::BanjoRoll);
@@ -253,20 +271,26 @@ void AudioIo::renderChunk(const float* inInterleaved, float* outInterleaved,
         const float bL = (beatL  == prevBeatL_)  ? beatL  : prevBeatL_  + dBeatL  * fi;
         const float bR = (beatR  == prevBeatR_)  ? beatR  : prevBeatR_  + dBeatR  * fi;
         const float mg = (master == prevMaster_) ? master : prevMaster_ + dMaster * fi;
+        const float mon = (monitor == prevMonitor_) ? monitor : prevMonitor_ + dMon * fi;
 
         // The metronome is a monitoring aid: it bypasses mixer and master
-        // polarity but follows the monitor level.
-        const float clickOut = click * (mode_ == Mode::Live ? snap.monitorGain : 1.0f);
-        float l = (mono * bL + tlBuf[2 * i    ]) * mg + clickOut;
-        float r = (mono * bR + tlBuf[2 * i + 1]) * mg + clickOut;
+        // polarity but goes through the limiter (so it stays in time with
+        // the music) and follows the monitor level.
+        float l = (mono * bL + tlBuf[2 * i    ]) * mg + click;
+        float r = (mono * bR + tlBuf[2 * i + 1]) * mg + click;
 
         const float mid  = 0.5f * (l + r);
         const float side = 0.5f * (l - r) * snap.stereoWidth;
         l = (mid + side) * fadeGain_;
         r = (mid - side) * fadeGain_;
 
-        l = std::clamp(l, -1.0f, 1.0f);
-        r = std::clamp(r, -1.0f, 1.0f);
+        // A NaN or Inf from any source would poison the limiter's
+        // running sums: drop it here.
+        if (!std::isfinite(l)) l = 0.0f;
+        if (!std::isfinite(r)) r = 0.0f;
+        limiter_.processFrame(l, r);
+        l *= mon;
+        r *= mon;
 
         outInterleaved[2 * i    ] = l;
         outInterleaved[2 * i + 1] = r;
@@ -275,6 +299,8 @@ void AudioIo::renderChunk(const float* inInterleaved, float* outInterleaved,
     prevBeatL_  = beatL;
     prevBeatR_  = beatR;
     prevMaster_ = master;
+    prevMonitor_ = monitor;
+    drainRemain_ = limiter_.latency();
 
     renderPos_ += static_cast<std::int64_t>(n);
     if (rolling) {

@@ -76,18 +76,24 @@ void renderToStereo(const hem::ui::EngineGlue& live,
     out.channels[1].reserve(maxFrames);
 
     std::vector<float> interleaved(block * 2, 0.0f);
+    // The master limiter delays the output by its look-ahead: drop that
+    // many leading frames so the file starts exactly at song sample 0.
+    auto skip = static_cast<std::size_t>(io.latencyFrames());
     std::size_t lastLoud = 0;   // one past the last frame above kSilent
     std::size_t written  = 0;
     while (written < maxFrames) {
         if (written >= songFrames && written - std::max(lastLoud, songFrames) >= quietRun)
             break;
         io.processBlock(nullptr, interleaved.data());
-        const std::size_t n = std::min(block, maxFrames - written);
-        for (std::size_t i = 0; i < n; ++i) {
+        const std::size_t first = std::min(skip, block);
+        skip -= first;
+        const std::size_t n = std::min(block - first, maxFrames - written);
+        for (std::size_t j = 0; j < n; ++j) {
+            const std::size_t i = first + j;
             const float l = interleaved[2 * i], r = interleaved[2 * i + 1];
             out.channels[0].push_back(l);
             out.channels[1].push_back(r);
-            if (std::fabs(l) > kSilent || std::fabs(r) > kSilent) lastLoud = written + i + 1;
+            if (std::fabs(l) > kSilent || std::fabs(r) > kSilent) lastLoud = written + j + 1;
         }
         written += n;
     }

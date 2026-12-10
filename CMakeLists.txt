@@ -72,6 +72,7 @@ add_library(hem_core STATIC
     src/dsp/AudioToMidi.cpp
     src/dsp/AudioToMidiJob.cpp
     src/dsp/PhysicalModels.cpp
+    src/dsp/Limiter.cpp
 
     src/midi/MidiFile.cpp
     src/midi/PatternForge.cpp
@@ -208,7 +209,7 @@ if(HEM_BUILD_TESTS)
     enable_testing()
     add_executable(forge_verification
         tests/forge_verification.cpp
-        tests/gates_realtime.cpp tests/gates_transport.cpp tests/gates_controls.cpp tests/gates_bounce.cpp
+        tests/gates_realtime.cpp tests/gates_transport.cpp tests/gates_controls.cpp tests/gates_bounce.cpp tests/gates_limiter.cpp
         tests/AllocProbe.cpp)
     target_link_libraries(forge_verification PRIVATE hem_core)
     target_include_directories(forge_verification PRIVATE

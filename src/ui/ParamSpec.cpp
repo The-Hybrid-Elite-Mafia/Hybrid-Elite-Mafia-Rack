@@ -125,7 +125,7 @@ ParamSpec paramSpec(ParamId p) noexcept {
         case ParamId::Mixer_BankSelect:
             return radio(0.0f, static_cast<float>(kMixerBanks - 1), 0.0f);
         case ParamId::Master_StereoWidth:     return continuous(0.0f, 2.0f, 1.0f);
-        case ParamId::Master_MonitorLevel:    return continuous(0.0f, 1.0f, 0.75f);
+        case ParamId::Master_MonitorLevel:    return continuous(0.0f, 1.0f, 1.0f);
         case ParamId::Master_Polarity:        return toggle(false);
 
         // Tab 3: Instrument Forge

@@ -5,6 +5,7 @@
 #include "ui/ParamBus.hpp"
 
 #include "daw/Timeline.hpp"
+#include "dsp/Limiter.hpp"
 
 #include <array>
 #include <climits>
@@ -53,6 +54,14 @@ public:
     // default: never.
     void setTriggerEnd(std::int64_t songPos) noexcept { triggerEnd_ = songPos; }
 
+    // Frames the output trails the song position by: the master
+    // limiter's look-ahead. Sound for song sample p leaves process() at
+    // device frame p + latencyFrames() (from a start at the top).
+    int latencyFrames() const noexcept { return limiter_.latency(); }
+    // Master limiter, for gain-reduction metering and tests.
+    hem::dsp::TruePeakLimiter&       limiter()       noexcept { return limiter_; }
+    const hem::dsp::TruePeakLimiter& limiter() const noexcept { return limiter_; }
+
     double sampleRate() const noexcept { return sr_; }
     std::size_t blockSize() const noexcept { return block_; }
 
@@ -96,6 +105,7 @@ private:
     std::array<bool,  kMixTracks>         havePrev_{};
     float                  prevBeatL_ = 0.0f, prevBeatR_ = 0.0f;
     float                  prevMaster_ = 0.0f;
+    float                  prevMonitor_ = 1.0f;
     bool                   haveBusPrev_ = false;
 
     // Song position of the next frame to render. Follows the transport
@@ -113,6 +123,12 @@ private:
     std::int64_t           nextStepSample_ = 0;
     std::int64_t           triggerEnd_     = INT64_MAX;
     std::int64_t           fiddleOffAt_    = -1;   // song position to lift the bow
+
+    // Master true-peak limiter (-1 dBTP) in place of a hard clip. After
+    // the music stops it keeps running on silence until its delay line
+    // has played out, then goes idle.
+    hem::dsp::TruePeakLimiter limiter_;
+    int                    drainRemain_ = 0;
 
     CaptureBuffer          capture_;
     int                    inputChannels_ = 2;

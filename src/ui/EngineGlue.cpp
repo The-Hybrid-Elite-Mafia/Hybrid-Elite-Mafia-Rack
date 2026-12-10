@@ -57,8 +57,12 @@ void EngineGlue::pullParams(const ParamBus& bus) noexcept {
                       std::memory_order_relaxed);
     stereoWidth_.store(bus.get(ParamId::Master_StereoWidth), std::memory_order_relaxed);
     masterPolarity_.store(bus.get(ParamId::Master_Polarity) >= 0.5f, std::memory_order_relaxed);
-    monitorGain_.store(hem::faderGain(bus.get(ParamId::Master_MonitorLevel)),
-                       std::memory_order_relaxed);
+    // Monitor level only ever attenuates (it sits after the limiter):
+    // full turn = unity, square-law taper.
+    {
+        const float m = std::clamp(bus.get(ParamId::Master_MonitorLevel), 0.0f, 1.0f);
+        monitorGain_.store(m * m, std::memory_order_relaxed);
+    }
 
     for (int s = 0; s < kMixerStrips; ++s) {
         auto& a = strips_[static_cast<std::size_t>(s)];
