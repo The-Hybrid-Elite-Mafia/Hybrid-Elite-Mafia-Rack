@@ -141,10 +141,19 @@ void gate_Phase1_Core() {
           "Transport: 1 beat @ 120 BPM / 48 kHz == 24000 samples");
 
     const auto& f = hem::simdFeatures();
+    const std::string desc(hem::simdDescription());
+    const bool anyFeature = f.sse2 || f.sse41 || f.avx || f.avx2 || f.fma3;
+    // The description string must agree with the detected flags (measured,
+    // not a tautology): each named set appears iff its flag is set, and
+    // "scalar" appears iff no feature was found.
+    check((desc.find("SSE2") != std::string::npos) == f.sse2 &&
+          (desc.find("AVX2") != std::string::npos) == f.avx2 &&
+          (desc.find("scalar") != std::string::npos) == !anyFeature,
+          "SIMD: the description string matches the detected feature flags", desc);
 #if defined(__x86_64__) || defined(_M_X64)
-    check(f.sse2, "SIMD: SSE2 present on x86_64", std::string(hem::simdDescription()));
+    check(f.sse2, "SIMD: SSE2 present on x86_64", desc);
 #else
-    (void)f; check(true, "SIMD: non-x86 host accepted");
+    check(!anyFeature, "SIMD: no x86 feature flags reported on a non-x86 host", desc);
 #endif
 }
 
@@ -185,7 +194,6 @@ void gate_Wsola() {
     hem::dsp::Wsola wsola(48000.0, 1024, 256, 128);
     const auto sig = synthSine(220.0f, 0.5f, 1.0f);
     const auto stretched = wsola.process(sig.data(), sig.size(), 1.5f);
-    check(!stretched.empty(), "WSOLA produces output");
     const double ratio = static_cast<double>(stretched.size()) / static_cast<double>(sig.size());
     check(ratio > 1.3 && ratio < 1.7, "WSOLA: 1.5x stretch yields ~1.5x length",
           "ratio " + std::to_string(ratio));
@@ -209,7 +217,9 @@ void gate_TdPsola() {
         sig[i] = static_cast<float>(2.0 * phase - 1.0) * 0.5f;
     }
     const auto shifted = ps.shift(sig.data(), sig.size(), 12.0f);  // up one octave
-    check(!shifted.empty(), "TD-PSOLA produces output");
+    check(shifted.size() > sig.size() / 2,
+          "TD-PSOLA returns a full-length buffer",
+          "in=" + std::to_string(sig.size()) + " out=" + std::to_string(shifted.size()));
     hem::dsp::Yin yin(48000.0, 2048);
     yin.setRange(200.0f, 800.0f);
     const float hz = yin.estimate(shifted.data() + 4096, 2048);
@@ -247,8 +257,19 @@ void gate_AudioToMidi_And_MidiFile() {
     }
     hem::dsp::AudioToMidi a2m(sr);
     const auto notes = a2m.extract(sig.data(), sig.size(), 120.0);
-    check(!notes.empty(), "Audio-to-MIDI extracts at least one note",
-          "notes " + std::to_string(notes.size()));
+    // Three notes in -> the three pitches A3=57, C#4=61, E4=64 must all be
+    // among the extracted notes (measured pitch, not mere existence).
+    bool a3 = false, cs4 = false, e4 = false;
+    std::string pitches;
+    for (const auto& n : notes) {
+        if (n.pitch == 57) a3 = true;
+        if (n.pitch == 61) cs4 = true;
+        if (n.pitch == 64) e4 = true;
+        pitches += std::to_string(static_cast<int>(n.pitch)) + " ";
+    }
+    check(notes.size() >= 3 && a3 && cs4 && e4,
+          "Audio-to-MIDI extracts A3, C#4 and E4 from the three-note input",
+          "notes " + std::to_string(notes.size()) + " pitches [" + pitches + "]");
 
     hem::midi::MidiFile mf;
     mf.setBpm(120.0);

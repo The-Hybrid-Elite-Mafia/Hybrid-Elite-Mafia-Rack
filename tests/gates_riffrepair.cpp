@@ -166,7 +166,12 @@ void runRiffRepairGates() {
         check(tHz > 0.0f && std::abs(tHz - dHz) > 5.0f,
               "RiffRepair pitchCorrect: off-key tone retuned toward scale",
               "target " + std::to_string(tHz) + " Hz");
-        check(!out.empty(), "RiffRepair pitchCorrect: produced audio");
+        // TD-PSOLA keeps the buffer roughly the same length as the input.
+        const double lenRatio = out.empty() ? 0.0
+            : static_cast<double>(out.size()) / static_cast<double>(sig.size());
+        check(lenRatio > 0.8 && lenRatio < 1.2,
+              "RiffRepair pitchCorrect: output keeps the input length",
+              "ratio " + std::to_string(lenRatio));
     }
 
     // --- Pitch correction with amount 0 leaves the tone put ---
