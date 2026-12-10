@@ -6,7 +6,7 @@
 #include "ui/HitTest.hpp"
 #include "ui/Theme.hpp"
 #include "audio/AudioIo.hpp"
-#include "audio/MiniaudioBackend.hpp"
+#include "audio/DeviceManager.hpp"
 #include "project/ProjectCommands.hpp"
 
 #include <GLFW/glfw3.h>
@@ -16,6 +16,8 @@
 
 #ifdef _WIN32
 #  include <windows.h>
+#  define GLFW_EXPOSE_NATIVE_WIN32
+#  include <GLFW/glfw3native.h>
 #endif
 #include <GL/gl.h>
 
@@ -32,8 +34,9 @@ struct App::Impl {
     std::unique_ptr<hem::ui::Renderer>   renderer;
     hem::ui::PixelBuffer        fb;
     hem::ui::Tab                currentTab = hem::ui::Tab::ArrangeRiffLab;
-    std::unique_ptr<hem::audio::AudioIo> io;
-    std::unique_ptr<hem::audio::MiniaudioBackend> backend;
+    std::unique_ptr<hem::audio::AudioIo>        io;
+    std::unique_ptr<hem::audio::DeviceManager>  devices;
+    bool                        showDevicePanel = false;
     hem::ui::ControlInput       input{bus};
     bool                        prevMouseDown = false;
     bool                        prevRightDown = false;
@@ -46,7 +49,7 @@ App::App(std::string faceplatesRoot)
     : impl_(std::make_unique<Impl>()), facesDir_(std::move(faceplatesRoot)) {}
 
 App::~App() {
-    if (impl_->backend) impl_->backend->stop();
+    if (impl_->devices) impl_->devices->close();
     if (impl_->tex)     glDeleteTextures(1, &impl_->tex);
     if (impl_->window) {
         ImGui_ImplOpenGL3_Shutdown();
@@ -92,17 +95,72 @@ bool App::init() {
 
     impl_->io      = std::make_unique<hem::audio::AudioIo>(
         48000.0, 512, *impl_->glue, impl_->bus);
-    impl_->backend = std::make_unique<hem::audio::MiniaudioBackend>(*impl_->io);
-    if (!impl_->backend->start()) {
-        std::fprintf(stderr, "[App] audio start failed: %s (silent mode)\n",
-                     impl_->backend->lastError().c_str());
-    }
+    impl_->devices = std::make_unique<hem::audio::DeviceManager>(*impl_->io);
+#ifdef _WIN32
+    impl_->devices->setNativeWindowHandle(glfwGetWin32Window(impl_->window));
+#endif
+    // Open the device Steven last chose (ASIO F-5A, WASAPI, ...), or the
+    // system default if there is none or it is gone.
+    const auto rep = impl_->devices->openSavedOrDefault(impl_->projectDir);
+    impl_->io->setDeviceLatency(rep.inputLatencyFrames, rep.outputLatencyFrames);
+    impl_->statusLine = rep.ok
+        ? "[AUDIO] " + rep.backendName + ": " + rep.deviceName + " @ "
+          + std::to_string(rep.sampleRate) + " Hz, " + std::to_string(rep.bufferFrames)
+          + "-frame buffer" + (rep.message.empty() ? "" : " (" + rep.message + ")")
+        : "[AUDIO] no device: " + rep.error + " (silent)";
 
     glGenTextures(1, &impl_->tex);
     glBindTexture(GL_TEXTURE_2D, impl_->tex);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     return true;
+}
+
+void App::drawDevicePanel() {
+    auto& dm = *impl_->devices;
+    ImGui::SetNextWindowSize(ImVec2(460, 0), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowPos(ImVec2(80, 80), ImGuiCond_FirstUseEver);
+    if (!ImGui::Begin("Audio Device", &impl_->showDevicePanel)) { ImGui::End(); return; }
+
+    const auto& st = dm.status();
+    ImGui::Text("Now playing: %s", st.ok ? st.deviceName.c_str() : "(none)");
+    if (st.ok) {
+        ImGui::Text("%s  %d Hz  %d-frame buffer", st.backendName.c_str(),
+                    st.sampleRate, st.bufferFrames);
+        ImGui::Text("Latency: %.1f ms out, %.1f ms in%s",
+                    1000.0 * st.outputLatencyFrames / std::max(1, st.sampleRate),
+                    1000.0 * st.inputLatencyFrames  / std::max(1, st.sampleRate),
+                    st.latencyReportedByDriver ? " (from the driver)" : " (estimated)");
+        if (st.spec.backend == hem::audio::DeviceBackend::Asio) {
+            ImGui::SameLine();
+            if (ImGui::SmallButton("ASIO Panel")) dm.showAsioControlPanel();
+        }
+    }
+
+    ImGui::Separator();
+    ImGui::TextUnformatted("Output device (click to switch):");
+    const auto outs = dm.listOutputDevices();
+    for (const auto& d : outs) {
+        const bool current = st.ok && d.id == st.spec.deviceId &&
+                             d.backend == st.spec.backend;
+        std::string label = std::string(hem::audio::deviceBackendLabel(d.backend)) +
+                            "  |  " + d.name + (d.isDefault ? "  (default)" : "");
+        if (ImGui::Selectable(label.c_str(), current)) {
+            auto spec = hem::audio::DeviceManager::specFor(d);
+            spec.inputChannels = impl_->io->inputChannels();
+            const auto rep = dm.open(spec);
+            impl_->io->setDeviceLatency(rep.inputLatencyFrames, rep.outputLatencyFrames);
+            if (rep.ok) {
+                std::string err;
+                hem::audio::DeviceManager::saveSpec(impl_->projectDir, rep.spec, err);
+                impl_->statusLine = "[AUDIO] " + rep.backendName + ": " + rep.deviceName
+                                  + (rep.message.empty() ? "" : " (" + rep.message + ")");
+            } else {
+                impl_->statusLine = "[AUDIO] could not open " + d.name + ": " + rep.error;
+            }
+        }
+    }
+    ImGui::End();
 }
 
 int App::run() {
@@ -112,6 +170,23 @@ int App::run() {
 
         // UI-side sync
         impl_->glue->sync(impl_->bus);
+
+        // An ASIO driver can ask to be reopened (reset, buffer-size or
+        // sample-rate change, device unplugged). Honour it here, on the UI
+        // thread, and refresh the record-latency compensation.
+        if (impl_->devices) {
+            if (impl_->devices->pollReopenRequest()) {
+                const auto rep = impl_->devices->reopen();
+                impl_->io->setDeviceLatency(rep.inputLatencyFrames, rep.outputLatencyFrames);
+                impl_->statusLine = rep.ok
+                    ? "[AUDIO] reopened " + rep.deviceName + " @ "
+                      + std::to_string(rep.bufferFrames) + " frames"
+                    : "[AUDIO] reopen failed: " + rep.error;
+            } else if (impl_->devices->pollLatencyChange()) {
+                const auto& r = impl_->devices->status();
+                impl_->io->setDeviceLatency(r.inputLatencyFrames, r.outputLatencyFrames);
+            }
+        }
 
         // Top-strip file ops: BOUNCE MASTER / SAVE / OPEN / NEW / IMPORT.
         auto cmd = hem::project::dispatchFileCommands(
@@ -204,7 +279,12 @@ int App::run() {
             if (i > 0) ImGui::SameLine();
             if (ImGui::Button(names[i])) impl_->currentTab = all[i];
         }
+        ImGui::SameLine();
+        if (ImGui::Button("Audio Device")) impl_->showDevicePanel = !impl_->showDevicePanel;
         ImGui::End();
+
+        if (impl_->showDevicePanel && impl_->devices)
+            drawDevicePanel();
 
         // Status strip.
         if (!impl_->statusLine.empty()) {

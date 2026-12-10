@@ -47,6 +47,19 @@ public:
         return takeStart_.load(std::memory_order_acquire);
     }
 
+    // Round-trip delay to remove from a take's position, in frames: what
+    // the performer hears trails the song by the engine's output delay and
+    // the device's output latency, and what they play reaches the engine
+    // after the device's input latency. A committed take is moved earlier
+    // by this much; any part that would land before the song start is
+    // trimmed off (slip), not lost from the source.
+    void setLatencyCompensation(std::int64_t frames) noexcept {
+        compensation_.store(std::max<std::int64_t>(frames, 0), std::memory_order_release);
+    }
+    std::int64_t latencyCompensation() const noexcept {
+        return compensation_.load(std::memory_order_acquire);
+    }
+
     // Move everything the audio thread has delivered so far into the take.
     void pump();
 
@@ -97,6 +110,7 @@ private:
     std::atomic<bool>                 armed_{false};
     std::atomic<int>                  takeChannels_{0};   // 0 until the first push of a take
     std::atomic<std::int64_t>         takeStart_{0};
+    std::atomic<std::int64_t>         compensation_{0};
     std::atomic<std::uint64_t>        dropped_{0};
     hem::FloatRingBuffer              ring_[kMaxChannels];
     std::vector<std::vector<float>>   take_;              // [ch][frame], UI thread only

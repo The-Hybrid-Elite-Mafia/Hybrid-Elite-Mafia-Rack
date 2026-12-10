@@ -380,16 +380,23 @@ void gate_Record_TakeLandsWhereRecordingStarted() {
     const auto& clips = rig.glue.timeline().track(0).clips();
     const bool one = (clips.size() == 1);
     const std::int64_t start = one ? clips[0].clip.placement().timelineStartSamples : -1;
-    check(n == 5120 && one && start == 48000,
-          "Record: the take is placed where recording began (was placed at the stop time)",
-          "frames=" + std::to_string(n) + " start=" + std::to_string(start));
+    // The take is moved earlier by the record round-trip latency (here the
+    // master limiter's output delay, as there is no device) so it lines up
+    // with what the performer heard.
+    const std::int64_t comp = static_cast<std::int64_t>(rig.lat());
+    check(n == 5120 && one && start == 48000 - comp,
+          "Record: the take is placed where recording began, less the round-trip latency",
+          "frames=" + std::to_string(n) + " start=" + std::to_string(start) +
+          " comp=" + std::to_string(comp));
 
     // Play it back from the top: silence until 48000, then the take.
     rig.bus.set(hem::ui::ParamId::Track_RecordArm, 0.0f);
     rig.press(ParamId::TransportPlay);
+    // On playback the limiter delays by the same latency, so the recorded
+    // sound comes back out at exactly 48000 -- where the performer put it.
     const auto out = rig.render(48010 + rig.lat());
-    check(firstSound(out) == 48000 + static_cast<std::int64_t>(rig.lat()) && firstRecorded > 1.0f,
-          "Record: playback of the take starts on the sample it was recorded at",
+    check(firstSound(out) == 48000 && firstRecorded > 1.0f,
+          "Record: round-trip -- the take plays back on the exact sample it was cut at",
           "first sounding frame=" + std::to_string(firstSound(out)));
     check(rig.heap.allocs == 0 && rig.heap.frees == 0,
           "Record / stop / play: no heap activity inside the audio callback",

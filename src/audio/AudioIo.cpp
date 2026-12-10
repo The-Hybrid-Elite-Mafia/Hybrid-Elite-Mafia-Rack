@@ -17,6 +17,12 @@ AudioIo::AudioIo(double sampleRate, std::size_t blockSize,
       tlScratch_(block_ * 2, 0.0f),
       capture_(static_cast<int>(sampleRate)) {
     limiter_.prepare(sr_);
+    setDeviceLatency(0, 0);
+}
+
+void AudioIo::setDeviceLatency(int inputFrames, int outputFrames) noexcept {
+    capture_.setLatencyCompensation(static_cast<std::int64_t>(limiter_.latency()) +
+                                    std::max(inputFrames, 0) + std::max(outputFrames, 0));
 }
 
 void AudioIo::processBlock(const float* inInterleaved, float* outInterleaved) noexcept {

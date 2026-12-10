@@ -39,6 +39,8 @@ public:
     void requestQuit() noexcept { quit_ = true; }
 
 private:
+    void drawDevicePanel();   // the Audio Device picker window
+
     struct Impl;
     std::unique_ptr<Impl> impl_;
     bool                  quit_ = false;

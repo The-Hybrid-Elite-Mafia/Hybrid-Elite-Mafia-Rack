@@ -62,6 +62,11 @@ public:
     hem::dsp::TruePeakLimiter&       limiter()       noexcept { return limiter_; }
     const hem::dsp::TruePeakLimiter& limiter() const noexcept { return limiter_; }
 
+    // The open device's latencies, in frames (0 when unknown). Recorded
+    // takes are moved earlier by output + input + latencyFrames() so they
+    // land where the performer heard the song. UI thread.
+    void setDeviceLatency(int inputFrames, int outputFrames) noexcept;
+
     double sampleRate() const noexcept { return sr_; }
     std::size_t blockSize() const noexcept { return block_; }
 

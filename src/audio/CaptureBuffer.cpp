@@ -103,6 +103,13 @@ std::int64_t CaptureBuffer::commitToTimeline(hem::Timeline& tl, int trackIdx,
     pl.timelineStartSamples = startSample;
     pl.lengthSamples        = src->frames();
     pl.gainLinear           = 1.0f;
+    if (startSample < 0) {
+        // Starts before the song: slip the leading part off.
+        pl.sourceOffsetSamples  = -startSample;
+        pl.lengthSamples       -= -startSample;
+        pl.timelineStartSamples = 0;
+        if (pl.lengthSamples <= 0) return 0;
+    }
 
     tl.addClipToTrack(trackIdx, std::move(src), pl, "take");
     return pl.lengthSamples;
@@ -133,7 +140,7 @@ std::int64_t CaptureBuffer::onTransportEdge(hem::Transport::State now,
     }
     if (tl.numTracks() == 0) tl.addTrack("REC");
     if (trackIdx < 0 || trackIdx >= tl.numTracks()) trackIdx = tl.numTracks() - 1;
-    return commitToTimeline(tl, trackIdx, takeStartSample());
+    return commitToTimeline(tl, trackIdx, takeStartSample() - latencyCompensation());
 }
 
 } // namespace hem::audio
