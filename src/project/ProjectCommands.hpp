@@ -1,10 +1,28 @@
 #pragma once
 
+#include "ai/AceStepLocalBridge.hpp"
+
+#include <cstdint>
 #include <string>
+#include <vector>
 
 namespace hem::ui { class ParamBus; class EngineGlue; }
 
 namespace hem::project {
+
+// Build an ACE-Step release-task request from the live engine state: the
+// tag chips, the session BPM, and the ACE knobs (duration, cover strength,
+// inference steps, guidance scale), plus the HEM-structured lyric skeleton.
+// `srcWav` is the optional quantized source riff (WAV bytes).
+hem::ai::ReleaseTaskRequest buildAceReleaseRequest(hem::ui::EngineGlue& glue,
+                                                   hem::ui::ParamBus&   bus,
+                                                   std::vector<std::uint8_t> srcWav = {});
+
+// Consume the ACE "Launch Arrangement Task" trigger: build the request and
+// post it through `bridge` (injectable for tests). Returns a status line,
+// or an empty string if the trigger did not fire.
+std::string launchAceTask(hem::ui::EngineGlue& glue, hem::ui::ParamBus& bus,
+                          hem::ai::AceStepLocalBridge& bridge);
 
 // Consumes the top-strip file-op triggers (FileNew / FileSave / FileOpen /
 // FileImportStems / FileBounceMaster) from the ParamBus and performs

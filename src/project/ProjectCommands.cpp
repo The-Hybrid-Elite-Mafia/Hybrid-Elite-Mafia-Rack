@@ -1,5 +1,6 @@
 #include "project/ProjectCommands.hpp"
 
+#include "ai/AceStepTags.hpp"
 #include "daw/Timeline.hpp"
 #include "daw/Transport.hpp"
 #include "midi/PatternForge.hpp"
@@ -209,7 +210,47 @@ std::string dispatchFileCommands(hem::ui::EngineGlue& glue,
                " WAV(s) from " + projectDir;
     }
 
+    // ACE-Step: the Launch Arrangement Task button. Talks only to the
+    // user's local ACE-Step 1.5 server at 127.0.0.1:8001; offline this
+    // reports that the server could not be reached.
+    hem::ai::AceStepLocalBridge aceBridge;
+    aceBridge.setServer("127.0.0.1", 8001);
+    if (std::string s = launchAceTask(glue, bus, aceBridge); !s.empty())
+        return s;
+
     return {};
+}
+
+hem::ai::ReleaseTaskRequest buildAceReleaseRequest(hem::ui::EngineGlue& glue,
+                                                   hem::ui::ParamBus&   bus,
+                                                   std::vector<std::uint8_t> srcWav) {
+    hem::ai::ReleaseTaskRequest req;
+    req.tags               = glue.aceTags();
+    req.bpm                = static_cast<double>(bus.get(hem::ui::ParamId::SessionBpm));
+    req.durationSeconds    = static_cast<int>(std::lround(bus.get(hem::ui::ParamId::Ace_Duration)));
+    req.audioCoverStrength = bus.get(hem::ui::ParamId::Ace_AudioCoverStrength);
+    req.inferenceSteps     = static_cast<int>(std::lround(bus.get(hem::ui::ParamId::Ace_InferenceSteps)));
+    req.guidanceScale      = bus.get(hem::ui::ParamId::Ace_GuidanceScale);
+    // HEM-structured lyric skeleton (bracketed sections ACE-Step expects).
+    req.lyrics.clear();
+    req.lyrics.addSection("Intro - Solo Banjo Riff", "");
+    req.lyrics.addSection("Verse 1", "");
+    req.lyrics.addSection("Hook / Chorus", "");
+    req.lyrics.addSection("Verse 2", "");
+    req.lyrics.addSection("Outro", "");
+    req.srcAudioWavBytes = std::move(srcWav);
+    return req;
+}
+
+std::string launchAceTask(hem::ui::EngineGlue& glue, hem::ui::ParamBus& bus,
+                          hem::ai::AceStepLocalBridge& bridge) {
+    if (!bus.consume(hem::ui::ParamId::Ace_LaunchArrangementTask)) return {};
+    const hem::ai::ReleaseTaskRequest req = buildAceReleaseRequest(glue, bus);
+    const hem::ai::ReleaseTaskResponse resp = bridge.postReleaseTask(req);
+    if (resp.ok)
+        return "[ACE] Arrangement task queued (id " + resp.taskId + ")";
+    return "[ACE] Could not reach the local ACE-Step 1.5 server at " +
+           bridge.host() + ":" + std::to_string(bridge.port());
 }
 
 } // namespace hem::project

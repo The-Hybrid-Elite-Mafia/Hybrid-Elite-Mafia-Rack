@@ -282,6 +282,10 @@ void EngineGlue::sync(ParamBus& bus) {
     for (const auto& t : tags) {
         if (bus.get(t.p) >= 0.5f) aceTags_.addTag(t.tag);
     }
+    // Beat Forge: the one-click Country-Trap generator rebuilds the pattern.
+    if (bus.consume(ParamId::Beat_GenerateCountryTrap))
+        setBeatPattern(hem::midi::generateCountryTrapPattern());
+
     if (bus.consume(ParamId::Ace_PresetCountryTrap))     aceTags_.loadPresetCountryTrap();
     if (bus.consume(ParamId::Ace_PresetInstrumentalOnly)) aceTags_.loadPresetInstrumentalOnly();
     if (bus.consume(ParamId::Ace_ClearTags))              aceTags_.clear();

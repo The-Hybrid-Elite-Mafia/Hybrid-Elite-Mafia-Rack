@@ -539,6 +539,89 @@ void gate_AceStep_MockedTransport() {
     check(callCount == 2, "ACE-Step mocked transport routed both HTTP calls");
 }
 
+// Beat Forge: the one-click Country-Trap generator button fills the empty
+// pattern with real hits when its trigger is synced.
+void gate_Beat_GenerateButton() {
+    hem::ui::EngineGlue glue(48000.0);
+    {
+        auto e = glue.editBeatPattern();
+        for (int lane = 0; lane < hem::midi::kDrumLanes; ++lane)
+            for (auto& st : e->row(static_cast<hem::midi::DrumLane>(lane)).steps) st.on = false;
+    }
+    auto countOn = [&]() {
+        int c = 0;
+        const auto& p = glue.beatPattern();
+        for (int lane = 0; lane < hem::midi::kDrumLanes; ++lane)
+            for (const auto& st : p.row(static_cast<hem::midi::DrumLane>(lane)).steps)
+                if (st.on) ++c;
+        return c;
+    };
+    const int before = countOn();
+    hem::ui::ParamBus bus;
+    bus.fire(hem::ui::ParamId::Beat_GenerateCountryTrap);
+    glue.sync(bus);
+    const int after = countOn();
+    check(before == 0 && after > 8,
+          "Beat Generate: the Country-Trap button fills an empty pattern with hits",
+          "before=" + std::to_string(before) + " after=" + std::to_string(after));
+}
+
+// ACE preset button: syncing the trigger loads the locked HEM tag string
+// and keeps the forbidden vocal tags out.
+void gate_Ace_PresetButton() {
+    hem::ui::EngineGlue glue(48000.0);
+    hem::ui::ParamBus bus;
+    bus.fire(hem::ui::ParamId::Ace_PresetCountryTrap);
+    glue.sync(bus);
+    const std::string field = glue.aceTags().toTagsField();
+    const bool hasPreset = field.find("country trap crossover") != std::string::npos &&
+                           field.find("clean dry close-mic male lead vocal") != std::string::npos &&
+                           field.find("no snare") != std::string::npos;
+    const bool noFry = field.find("vocal fry") == std::string::npos &&
+                       field.find("female vocal") == std::string::npos;
+    check(hasPreset && noFry,
+          "ACE preset: the Country-Trap button loads the locked HEM tag string",
+          field.substr(0, 60) + "...");
+}
+
+// ACE Launch button: builds the release request from the live engine state
+// and posts it through the bridge (mocked transport here).
+void gate_Ace_LaunchButton() {
+    hem::ui::EngineGlue glue(48000.0);
+    hem::ui::ParamBus bus;
+    bus.fire(hem::ui::ParamId::Ace_PresetCountryTrap);
+    glue.sync(bus);   // load tags into the engine
+
+    const hem::ai::ReleaseTaskRequest req = hem::project::buildAceReleaseRequest(glue, bus);
+    const bool fields = req.durationSeconds == 180 &&
+                        std::fabs(req.bpm - 120.0) < 0.01 &&
+                        std::fabs(req.audioCoverStrength - 0.5f) < 0.01f &&
+                        req.lyrics.sections.size() == 5 &&
+                        req.tags.toTagsField().find("country trap crossover") != std::string::npos;
+    check(fields,
+          "ACE Launch: the request carries duration=180, bpm, cover strength, HEM tags and the 5 lyric sections",
+          "dur=" + std::to_string(req.durationSeconds) + " bpm=" + std::to_string(req.bpm) +
+          " sections=" + std::to_string(req.lyrics.sections.size()));
+
+    auto responder = [](const std::string&, const std::string& path,
+                        const std::vector<std::uint8_t>&, const std::string&,
+                        int& status) -> std::vector<std::uint8_t> {
+        status = 200;
+        if (path == "/release_task") {
+            const std::string json = R"({"task_id":"hem-777","state":"QUEUED"})";
+            return {json.begin(), json.end()};
+        }
+        return {};
+    };
+    hem::ai::AceStepLocalBridge bridge;
+    bridge.overrideTransportForTest(responder);
+    bus.fire(hem::ui::ParamId::Ace_LaunchArrangementTask);
+    const std::string status = hem::project::launchAceTask(glue, bus, bridge);
+    check(status.find("queued") != std::string::npos && status.find("hem-777") != std::string::npos,
+          "ACE Launch: the button posts the task and reports the server's task id",
+          status);
+}
+
 // ---- Phase 6 gates (clean plates + sprite library + manifest) -------------
 
 void gate_ControlManifest_Shape() {
@@ -1295,6 +1378,9 @@ int main() {
     gate_HemProject_Roundtrip();
     gate_AceStep_TagsAndMultipart();
     gate_AceStep_MockedTransport();
+    gate_Beat_GenerateButton();
+    gate_Ace_PresetButton();
+    gate_Ace_LaunchButton();
 
     gate_ControlManifest_Shape();
     gate_ControlManifest_NoOverlap();
