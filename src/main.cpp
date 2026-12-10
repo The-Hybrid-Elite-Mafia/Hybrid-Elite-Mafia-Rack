@@ -12,6 +12,7 @@
 #include "ui/Theme.hpp"
 #include "audio/AudioIo.hpp"
 #include "project/ProjectCommands.hpp"
+#include "vst/Vst3Scanner.hpp"
 
 #ifdef HEM_BUILD_UI
 #  include "ui/App.hpp"
@@ -25,6 +26,12 @@
 #include <vector>
 
 int main(int argc, char** argv) {
+    // The VST3 scanner restarts this same program as a short-lived helper
+    // to load one plugin at a time, so a plugin that crashes on load cannot
+    // take the studio down. When that is why we were started, do only that.
+    if (int probeExit = 0; hem::vst::runProbeIfRequested(argc, argv, probeExit))
+        return probeExit;
+
     std::string root = (argc > 1) ? argv[1] : ".";
     std::string facesDir = root + "/faceplates";
     std::string outDir   = root + "/build/snapshots";

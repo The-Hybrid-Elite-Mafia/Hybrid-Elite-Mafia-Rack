@@ -100,6 +100,10 @@ public:
         reclaim();
     }
 
+    // Writer: free every retired value no reader has pinned any more, without
+    // publishing anything new.
+    void collect() { reclaim(); }
+
     // Writer: number of retired values still waiting for a reader to let go.
     std::size_t retiredCount() const noexcept { return retired_.size(); }
 

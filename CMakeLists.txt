@@ -18,7 +18,6 @@ endif()
 option(HEM_BUILD_TESTS       "Build forge_verification test suite"             ON)
 option(HEM_ENABLE_AVX2       "Enable AVX2 code paths when supported"           ON)
 option(HEM_BUILD_UI          "Build the ImGui/GLFW/OpenGL UI (Windows only)"   OFF)
-option(HEM_BUILD_VST3        "Build the VST3 host (Windows only)"              OFF)
 option(HEM_BUILD_AUDIO_IO    "Build the miniaudio WASAPI/ASIO backend"         ON)
 option(HEM_GENERATE_ASSETS   "Run the asset generator during build"            ON)
 option(HEM_WERROR            "Treat compiler warnings in HEM code as errors"   OFF)
@@ -81,8 +80,6 @@ add_library(hem_core STATIC
     src/instruments/SamplerLoader.cpp
     src/instruments/Sfz.cpp
     src/instruments/OneNoteForger.cpp
-
-    src/vst/Vst3Host.cpp
 
     src/ai/AceStepTags.cpp
     src/ai/AceStepLocalBridge.cpp
@@ -177,11 +174,15 @@ target_include_directories(hem_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/tools)
 target_compile_features(hem_core PUBLIC cxx_std_23)
 
+# --- VST3 host (official Steinberg SDK, fetched at a pinned tag) ----------
+include(cmake/HemVst3.cmake)
+target_link_libraries(hem_core PUBLIC hem_vst)
+
 if(WIN32)
     target_compile_definitions(hem_core PUBLIC HEM_PLATFORM_WINDOWS=1)
     # ASIO driver enumeration (registry) and instantiation (COM).
     target_link_libraries(hem_core PUBLIC ole32 advapi32 user32)
-    if(HEM_BUILD_VST3 OR HEM_BUILD_AUDIO_IO)
+    if(HEM_BUILD_AUDIO_IO)
         target_link_libraries(hem_core PUBLIC winhttp)
     endif()
 else()
@@ -216,7 +217,7 @@ if(HEM_BUILD_TESTS)
     add_executable(forge_verification
         tests/forge_verification.cpp
         tests/gates_realtime.cpp tests/gates_transport.cpp tests/gates_controls.cpp tests/gates_bounce.cpp tests/gates_limiter.cpp
-        tests/gates_asio.cpp
+        tests/gates_asio.cpp tests/gates_vst3.cpp
         tests/AllocProbe.cpp)
     target_link_libraries(forge_verification PRIVATE hem_core)
     target_include_directories(forge_verification PRIVATE
@@ -228,6 +229,16 @@ if(HEM_BUILD_TESTS)
     # Make sure the assets exist before the test runs, so the manifest +
     # file-size verification gates have real PNGs to check.
     add_dependencies(forge_verification gen_assets)
+
+    # Real VST3 plugins built from source for the VST3 host gates.
+    hem_vst3_add_test_fixtures()
+    add_dependencies(forge_verification
+        HemTestGain HemTestSynth HemTestCrash hem_vst3_probe
+        HybridEliteMafia_RiffForgeStudio)
+    set_property(SOURCE tests/gates_vst3.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+        "HEM_VST3_FIXTURE_DIR=\"${HEM_VST3_FIXTURE_DIR}\""
+        "HEM_VST3_PROBE_EXE=\"$<TARGET_FILE:hem_vst3_probe>\""
+        "HEM_APP_EXE=\"$<TARGET_FILE:HybridEliteMafia_RiffForgeStudio>\"")
 
     add_test(NAME forge_verification COMMAND forge_verification
              WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
@@ -245,6 +256,6 @@ if(HEM_BUILD_TESTS)
 endif()
 
 message(STATUS "HEM RiffForge Studio: core library configured "
-        "(UI=${HEM_BUILD_UI} VST3=${HEM_BUILD_VST3} Audio=${HEM_BUILD_AUDIO_IO} "
+        "(UI=${HEM_BUILD_UI} VST3=${HEM_VST3_SDK_TAG} Audio=${HEM_BUILD_AUDIO_IO} "
         "Tests=${HEM_BUILD_TESTS} AVX2=${HEM_ENABLE_AVX2} "
         "Assets=${HEM_GENERATE_ASSETS})")

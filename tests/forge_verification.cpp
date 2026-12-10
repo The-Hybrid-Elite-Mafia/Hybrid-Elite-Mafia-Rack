@@ -31,7 +31,6 @@
 #include "midi/MidiNote.hpp"
 #include "midi/PatternForge.hpp"
 
-#include "vst/Vst3Host.hpp"
 
 #include "ai/AceStepLocalBridge.hpp"
 #include "ai/AceStepTags.hpp"
@@ -404,17 +403,8 @@ void gate_PatternForge() {
 
 // ---- Phase 5 gates --------------------------------------------------------
 
-void gate_Vst3InsertChain() {
-    hem::vst::Vst3InsertChain chain;
-    chain.setSlot(0, hem::vst::makeNullPlugin("HEM.HushMoney"));
-    chain.setSlot(2, hem::vst::makeNullPlugin("HEM.EliteRack"));
-    check(chain.activeSlots() == 2, "VST3 chain: counts active null plugins");
-    std::vector<float> stereo(1024 * 2, 0.5f);
-    chain.process(stereo.data(), 1024);
-    float peak = 0.0f;
-    for (auto v : stereo) peak = std::max(peak, std::fabs(v));
-    check(approxEqual(peak, 0.5f, 1e-6f), "VST3 null chain is unity-gain bypass");
-}
+// The VST3 host gates load real plugins and live in tests/gates_vst3.cpp
+// (hem::test::runVst3Gates, called from main below).
 
 // ---- Phase 7 gates --------------------------------------------------------
 
@@ -1301,8 +1291,6 @@ int main() {
 
     gate_PatternForge();
 
-    gate_Vst3InsertChain();
-
     gate_WavIo_Roundtrip();
     gate_HemProject_Roundtrip();
     gate_AceStep_TagsAndMultipart();
@@ -1335,6 +1323,7 @@ int main() {
     hem::test::runBounceGates();
     hem::test::runLimiterGates();
     hem::test::runAsioGates();
+    hem::test::runVst3Gates();
 
     std::printf("---------------------------------------------------------------\n");
     std::printf("Results: %d passed, %d failed\n", g_passes, g_fails);

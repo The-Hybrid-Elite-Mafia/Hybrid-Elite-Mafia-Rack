@@ -32,8 +32,9 @@ Windows x64 MSVC Release); the GitHub Actions tab shows status.
 - Buttons on the top strip (NEW / OPEN / SAVE / IMPORT / BOUNCE /
   EXPORT) all do real work and write files.
 - Knobs are click-toggle for Alpha (drag-to-rotate lands in Beta).
-- VST3 host is NullPlugin scaffold for Alpha (real Steinberg SDK
-  lands in 1.0).
+- VST3 host engine is real (official Steinberg VST3 SDK, MIT licensed):
+  it scans, loads and runs VST3 effects and instruments. It is not yet
+  wired to the mixer strips or the plugin browser in the UI.
 
 ## What's in the box
 
@@ -48,7 +49,8 @@ src/
                 OneNoteForger (1-note -> full SFZ instrument)
   midi/         SMF Type-0 writer, PatternForge (32-step beat +
                 piano roll + country-trap one-click)
-  vst/          Vst3Host (6-slot insert chain + NullPlugin + scan)
+  vst/          VST3 host (scanner + cache, plugin instances, 6-slot
+                insert chain, Win32 editor window)
   ai/           AceStepLocalBridge (WinHTTP / POSIX HTTP/1.1 +
                 multipart to 127.0.0.1:8001), HEM Vocal Rules
   project/      WavIo (16/24-bit int + f32), HemProject (.hemproj)
@@ -110,7 +112,7 @@ visual inspection.
 Each engine ships with its own gate in `tests/forge_verification.cpp`:
 WSOLA stretch, YIN pitch, TD-PSOLA formant-preserving shift, Onset,
 Audio-to-MIDI + SMF round-trip, Biquad, ADSR, Karplus-Strong, 808 sub,
-BowedString, OneNoteForger, Sampler, PatternForge, Vst3InsertChain,
+BowedString, OneNoteForger, Sampler, PatternForge, VST3 host (real fixture plugins),
 WAV round-trip, `.hemproj` round-trip, ACE-Step tags + multipart +
 mocked transport, ControlManifest shape/no-overlap/every-param-bound,
 every sprite + clean plate present at declared size, ParamBus, MiniPng
