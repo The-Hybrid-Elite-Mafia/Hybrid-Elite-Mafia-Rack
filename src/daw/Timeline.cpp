@@ -69,6 +69,17 @@ void Timeline::assignTracksFrom(const Timeline& other) {
     rebuildSnapshot();
 }
 
+std::int64_t Timeline::endSamples() const noexcept {
+    std::int64_t end = 0;
+    for (const auto& t : tracks_)
+        for (const auto& c : t.clips()) {
+            const auto& pl = c.clip.placement();
+            if (pl.lengthSamples > 0)
+                end = std::max(end, pl.timelineStartSamples + pl.lengthSamples);
+        }
+    return end;
+}
+
 bool Timeline::anyTrackSoloed() const noexcept {
     for (const auto& t : tracks_) if (t.solo()) return true;
     return false;

@@ -167,6 +167,10 @@ public:
                                 float* outStereo,
                                 const TrackMix* mix, int mixCount) noexcept;
 
+    // Timeline position just past the end of the last clip on any track,
+    // 0 if there are no clips (editing thread only).
+    std::int64_t endSamples() const noexcept;
+
     // True if any track in tracks_ is solo-ed (editing thread only).
     bool anyTrackSoloed() const noexcept;
 

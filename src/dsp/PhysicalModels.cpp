@@ -98,13 +98,24 @@ void BowedString::bow(float pitchHz, float bowForce, float bowVelocity) noexcept
     bridgeFilter_.setSampleRate(sampleRate_);
     bridgeFilter_.set(BiquadMode::LowPass, pitchHz * 6.0f, 0.707f);
     bridgeFilter_.reset();   // a new bow stroke starts from a still string
+    releaseGain_ = 1.0f;
+    releasing_   = false;
     active_ = true;
+}
+
+void BowedString::release() noexcept {
+    if (!active_ || releasing_) return;
+    releasing_ = true;
+    // Exponential fade reaching -80 dB after kReleaseSeconds.
+    const double n = static_cast<double>(kReleaseSeconds) * sampleRate_;
+    releaseCoeff_ = static_cast<float>(std::pow(1.0e-4, 1.0 / std::max(1.0, n)));
 }
 
 float BowedString::process() noexcept {
     if (!active_ || upper_.empty()) return 0.0f;
     const float bowContactIn = upper_[bridgeIdx_ / 2] + lower_[bridgeIdx_ / 2];
-    const float dv = bowVelocity_ - bowContactIn;
+    // A lifted bow puts no more energy into the string.
+    const float dv = releasing_ ? 0.0f : (bowVelocity_ - bowContactIn);
     // Nonlinear slip-stick friction (compact approximation).
     const float absDv = std::fabs(dv);
     const float coeff = (absDv < 0.01f) ? 1.0f : (0.5f + 0.5f / (1.0f + absDv * 8.0f));
@@ -121,6 +132,11 @@ float BowedString::process() noexcept {
     for (std::size_t i = 0; i + 1 < lower_.size(); ++i) lower_[i] = lower_[i + 1];
     lower_[bridgeIdx_] = bridgeIn;
 
+    if (releasing_) {
+        releaseGain_ *= releaseCoeff_;
+        if (releaseGain_ < 1.0e-4f) { active_ = false; releasing_ = false; return 0.0f; }
+        return bridgeIn * 0.5f * releaseGain_;
+    }
     return bridgeIn * 0.5f;
 }
 

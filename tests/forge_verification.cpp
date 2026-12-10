@@ -1066,8 +1066,9 @@ void gate_ProjectCommands_Dispatch() {
         glue.timeline().importWav(1, synPath, 0);
         bus.fire(hem::ui::ParamId::FileExportStems);
         auto exportMsg = hem::project::dispatchFileCommands(glue, bus, dir);
-        check(exportMsg.find("2 track stem") != std::string::npos,
-              "ProjectCommands: ExportStems counts timeline tracks",
+        // Two tracks plus the Beat Forge stem (the default pattern has notes).
+        check(exportMsg.find("Exported 3 stem") != std::string::npos,
+              "ProjectCommands: ExportStems writes one stem per track plus the beat",
               exportMsg);
         int stemDirs = 0, wavs = 0;
         for (auto& de : std::filesystem::directory_iterator(dir, ec)) {
@@ -1078,8 +1079,8 @@ void gate_ProjectCommands_Dispatch() {
                     if (f.path().extension() == ".wav") ++wavs;
             }
         }
-        check(stemDirs >= 1 && wavs >= 2,
-              "ProjectCommands: exported stem dir has >= 2 WAVs",
+        check(stemDirs == 1 && wavs == 3,
+              "ProjectCommands: exported stem dir has exactly 3 WAVs",
               "dirs=" + std::to_string(stemDirs) + " wavs=" + std::to_string(wavs));
         std::remove(synPath.c_str());
     }
@@ -1331,6 +1332,7 @@ int main() {
     hem::test::runRealtimeGates();
     hem::test::runTransportGates();
     hem::test::runControlGates();
+    hem::test::runBounceGates();
 
     std::printf("---------------------------------------------------------------\n");
     std::printf("Results: %d passed, %d failed\n", g_passes, g_fails);

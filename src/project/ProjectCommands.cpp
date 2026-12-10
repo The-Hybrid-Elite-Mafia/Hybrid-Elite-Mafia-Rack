@@ -180,7 +180,7 @@ std::string dispatchFileCommands(hem::ui::EngineGlue& glue,
     if (bus.consume(hem::ui::ParamId::FileBounceMaster)) {
         const std::string path =
             projectDir + "/" + timestampedName("master", ".wav");
-        if (bounceToWav(glue, bus, path, 8.0))
+        if (bounceSongToWav(glue, bus, path))
             return "[FILE] Bounced master -> " + path;
         return "[FILE] Bounce FAILED to " + path;
     }
@@ -189,8 +189,8 @@ std::string dispatchFileCommands(hem::ui::EngineGlue& glue,
         const std::string stemDir =
             projectDir + "/" + timestampedName("stems", "");
         std::filesystem::create_directories(stemDir, ec);
-        const int n = bounceTimelineStemsToDir(glue, bus, stemDir, 8.0);
-        return "[FILE] Exported " + std::to_string(n) + " track stem(s) -> " + stemDir;
+        const int n = exportSongStems(glue, bus, stemDir);
+        return "[FILE] Exported " + std::to_string(n) + " stem(s) -> " + stemDir;
     }
 
     if (bus.consume(hem::ui::ParamId::FileImportStems)) {

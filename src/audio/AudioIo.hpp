@@ -7,6 +7,7 @@
 #include "daw/Timeline.hpp"
 
 #include <array>
+#include <climits>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -46,6 +47,11 @@ public:
     // numFrames * inputChannels() samples, `outInterleaved` 2 * numFrames.
     void process(const float* inInterleaved, float* outInterleaved,
                  std::size_t numFrames) noexcept;
+
+    // Song position from which the beat engine starts no new notes (notes
+    // already sounding ring out). Bounces use it for a natural ending;
+    // default: never.
+    void setTriggerEnd(std::int64_t songPos) noexcept { triggerEnd_ = songPos; }
 
     double sampleRate() const noexcept { return sr_; }
     std::size_t blockSize() const noexcept { return block_; }
@@ -105,6 +111,8 @@ private:
     double                 stepSamples_    = 0.0;
     std::int64_t           nextStep_       = 0;
     std::int64_t           nextStepSample_ = 0;
+    std::int64_t           triggerEnd_     = INT64_MAX;
+    std::int64_t           fiddleOffAt_    = -1;   // song position to lift the bow
 
     CaptureBuffer          capture_;
     int                    inputChannels_ = 2;

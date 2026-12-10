@@ -18,5 +18,6 @@ inline void check(bool condition, const char* name, const std::string& detail = 
 void runRealtimeGates();
 void runTransportGates();
 void runControlGates();
+void runBounceGates();
 
 } // namespace hem::test

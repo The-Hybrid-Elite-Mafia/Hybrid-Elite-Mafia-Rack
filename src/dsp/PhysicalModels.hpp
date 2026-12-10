@@ -64,9 +64,14 @@ public:
 
     // Start bowing. Real-time safe: reuses storage sized by setSampleRate().
     void bow(float pitchHz, float bowForce = 0.6f, float bowVelocity = 0.5f) noexcept;
+    // Lift the bow: the string stops being driven and its output fades
+    // out over about kReleaseSeconds, after which the voice goes idle.
+    static constexpr float kReleaseSeconds = 0.06f;
+    void release() noexcept;
+    bool releasing() const noexcept { return releasing_; }
     bool active() const noexcept { return active_; }
     float process() noexcept;
-    void  stop() noexcept { active_ = false; }
+    void  stop() noexcept { active_ = false; releasing_ = false; }
 
 private:
     void reserveLines();
@@ -79,6 +84,9 @@ private:
     float              bowForce_    = 0.6f;
     float              bowVelocity_ = 0.5f;
     Biquad             bridgeFilter_{};
+    float              releaseGain_  = 1.0f;
+    float              releaseCoeff_ = 0.0f;
+    bool               releasing_    = false;
     bool               active_      = false;
 };
 

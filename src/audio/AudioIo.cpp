@@ -82,6 +82,7 @@ int AudioIo::buildTrackMix(const hem::TimelineSnapshot& snap) noexcept {
 }
 
 void AudioIo::stopVoices() noexcept {
+    fiddleOffAt_ = -1;
     glue_.sub808().stop();
     glue_.karplus().stop();
     glue_.bowed().stop();
@@ -198,7 +199,11 @@ void AudioIo::renderChunk(const float* inInterleaved, float* outInterleaved,
             fadeGain_ = std::min(1.0f, fadeGain_ + fadeStep_);
 
             const std::int64_t now = renderPos_ + static_cast<std::int64_t>(i);
-            while (now >= nextStepSample_) {
+            if (fiddleOffAt_ >= 0 && now >= fiddleOffAt_) {
+                glue_.bowed().release();
+                fiddleOffAt_ = -1;
+            }
+            while (now >= nextStepSample_ && nextStepSample_ < triggerEnd_) {
                 const auto step = static_cast<std::size_t>(nextStep_ % 32);
                 // Metronome: click every quarter note, accent on the bar.
                 if (metronomeOn && (nextStep_ % 4) == 0) {
@@ -215,7 +220,9 @@ void AudioIo::renderChunk(const float* inInterleaved, float* outInterleaved,
                                           std::max(0.25f, snap.physTension));
                 }
                 if (rFiddle.steps[step].on) {
+                    // A chop: bowed for one step, then the bow lifts.
                     glue_.bowed().bow(330.0f, snap.physTension, 0.5f);
+                    fiddleOffAt_ = stepSampleAt(nextStep_ + 1, stepSamples_);
                 }
                 ++nextStep_;
                 nextStepSample_ = stepSampleAt(nextStep_, stepSamples_);

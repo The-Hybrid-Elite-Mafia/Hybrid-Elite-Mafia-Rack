@@ -301,7 +301,11 @@ void gate_AudioThread_NoHeap() {
         go.store(true);
         std::uint64_t edits = 0;
         std::int64_t  committed = 0;
-        while ((edits < 4000 || blocks.load() < 4000) && !timedOut(start, 20.0)) {
+        // Run at least 4000 edits and 4000 blocks, and on until a take has
+        // been committed (the threads can interleave coarsely on a busy
+        // machine); never longer than 20 s.
+        while ((edits < 4000 || blocks.load() < 4000 || committed == 0) &&
+               !timedOut(start, 20.0)) {
             if (edits % 4 == 0) {
                 tl.clear();
                 tl.addClipToTrack(tl.addTrack("A"), src, placeAt(0, 100LL * kSr, true));
@@ -469,7 +473,14 @@ void gate_Timeline_ConcurrentEditWhilePlaying() {
 
     const auto start = Clock::now();
     std::uint64_t cycles = 0;
-    while ((cycles < 3000 || blocks.load() < 3000) && !timedOut(start, 20.0)) {
+    // At least 3000 cycles and 3000 blocks, and on until the reader has
+    // seen two different track counts; never longer than 20 s.
+    const auto distinctSeen = [&] {
+        const unsigned m = seenLevels.load();
+        return (m & 1u) + ((m >> 1) & 1u) + ((m >> 2) & 1u);
+    };
+    while ((cycles < 3000 || blocks.load() < 3000 || distinctSeen() < 2) &&
+           !timedOut(start, 20.0)) {
         tl.clear();                                             // 0 tracks
         const int a = tl.addTrack("A");
         tl.addClipToTrack(a, src, pl);                          // 1 track
