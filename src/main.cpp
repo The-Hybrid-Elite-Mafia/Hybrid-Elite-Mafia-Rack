@@ -85,7 +85,7 @@ int main(int argc, char** argv) {
                 static_cast<double>(peak));
 
     // Demonstrate the file-op pipeline: fire a bounce and show the path.
-    glue.beatPattern().row(hem::midi::DrumLane::Deep808Sub).steps[0].on = true;
+    glue.editBeatPattern()->row(hem::midi::DrumLane::Deep808Sub).steps[0].on = true;
     bus.fire(hem::ui::ParamId::FileBounceMaster);
     const std::string msg = hem::project::dispatchFileCommands(
         glue, bus, root + "/build/projects");

@@ -1,0 +1,20 @@
+#pragma once
+
+#include <cstdio>
+#include <string>
+
+namespace hem::test {
+
+inline int g_passes = 0;
+inline int g_fails  = 0;
+
+inline void check(bool condition, const char* name, const std::string& detail = {}) {
+    std::printf("[%s] %s%s%s\n", condition ? "PASS" : "FAIL", name,
+                detail.empty() ? "" : "  -- ", detail.c_str());
+    if (condition) ++g_passes; else ++g_fails;
+}
+
+// Gate groups defined in their own translation units.
+void runRealtimeGates();
+
+} // namespace hem::test

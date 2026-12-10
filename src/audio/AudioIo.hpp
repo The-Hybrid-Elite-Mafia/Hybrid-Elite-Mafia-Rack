@@ -5,6 +5,7 @@
 #include "ui/ParamBus.hpp"
 
 #include <cstddef>
+#include <cstdint>
 #include <vector>
 
 namespace hem::audio {
@@ -21,13 +22,27 @@ struct AudioFrame {
 
 class AudioIo {
 public:
-    AudioIo(double sampleRate, std::size_t blockSize,
-            hem::ui::EngineGlue& glue, hem::ui::ParamBus& bus);
+    // Live: driven by the sound device callback; captures input and plays
+    // the metronome. Offline: driven by a bounce on its own EngineGlue;
+    // never captures and never clicks.
+    enum class Mode { Live, Offline };
 
-    // Process `blockSize` stereo frames. Zero the inputs for playback-only.
-    // Pulls current state from EngineGlue::audioSnapshot() and writes
-    // interleaved stereo float samples to `out` (2*blockSize samples).
-    void processBlock(const float* inInterleaved, float* outInterleaved);
+    AudioIo(double sampleRate, std::size_t blockSize,
+            hem::ui::EngineGlue& glue, const hem::ui::ParamBus& bus,
+            Mode mode = Mode::Live);
+
+    // Process `blockSize` stereo frames. `inInterleaved` may be null for
+    // playback-only. Writes interleaved stereo float samples to
+    // `outInterleaved` (2*blockSize samples).
+    //
+    // Real-time safe: no heap allocation or release, no locks, no I/O.
+    void processBlock(const float* inInterleaved, float* outInterleaved) noexcept;
+
+    // Same, for any frame count: a sound device may ask for more or fewer
+    // frames than `blockSize` on any callback. `inInterleaved` must hold
+    // numFrames * inputChannels() samples, `outInterleaved` 2 * numFrames.
+    void process(const float* inInterleaved, float* outInterleaved,
+                 std::size_t numFrames) noexcept;
 
     double sampleRate() const noexcept { return sr_; }
     std::size_t blockSize() const noexcept { return block_; }
@@ -35,20 +50,27 @@ public:
     // Monotonic frame counter -- useful for tests.
     std::uint64_t framesWritten() const noexcept { return written_; }
 
-    // Live input capture. The miniaudio backend calls processBlock() with
+    // Live input capture. The device backend calls processBlock() with
     // interleaved input frames; AudioIo forwards them to the CaptureBuffer
-    // iff the transport is currently Recording.
+    // while the transport is Recording and the track is armed.
     CaptureBuffer&       capture()       noexcept { return capture_; }
     const CaptureBuffer& capture() const noexcept { return capture_; }
     void setInputChannels(int ch)   noexcept { inputChannels_ = ch; }
     int  inputChannels() const      noexcept { return inputChannels_; }
 
 private:
+    void renderChunk(const float* inInterleaved, float* outInterleaved,
+                     std::size_t n) noexcept;   // n <= block_
+
     double                 sr_;
     std::size_t            block_;
     hem::ui::EngineGlue&   glue_;
-    hem::ui::ParamBus&     bus_;
+    const hem::ui::ParamBus& bus_;
+    Mode                   mode_;
     std::uint64_t          written_ = 0;
+
+    // Timeline mix for the current block; sized once in the constructor.
+    std::vector<float>     tlScratch_;
 
     // Scratch for the beat engine's tick accumulator.
     double                 beatAccumSec_ = 0.0;

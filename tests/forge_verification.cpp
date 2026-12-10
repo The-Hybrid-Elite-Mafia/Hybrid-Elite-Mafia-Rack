@@ -54,6 +54,8 @@
 #include "tools/MiniPng.hpp"
 #include "tools/MiniPngRead.hpp"
 
+#include "TestKit.hpp"
+
 #include <atomic>
 #include <cmath>
 #include <complex>
@@ -69,24 +71,11 @@
 
 namespace fs = std::filesystem;
 
+using hem::test::check;
+using hem::test::g_passes;
+using hem::test::g_fails;
+
 namespace {
-
-int g_passes = 0;
-int g_fails  = 0;
-
-void check(bool condition, const char* name, const std::string& detail = {}) {
-    if (condition) {
-        std::printf("[PASS] %s%s%s\n", name,
-                    detail.empty() ? "" : "  -- ",
-                    detail.c_str());
-        ++g_passes;
-    } else {
-        std::printf("[FAIL] %s%s%s\n", name,
-                    detail.empty() ? "" : "  -- ",
-                    detail.c_str());
-        ++g_fails;
-    }
-}
 
 bool approxEqual(float a, float b, float eps) noexcept {
     return std::fabs(a - b) <= eps;
@@ -760,9 +749,9 @@ void gate_AudioIo_RendersNonSilentOnBeat() {
     hem::ui::EngineGlue glue(48000.0);
     glue.sync(bus);
     // Force at least one step to trigger each lane we route in AudioIo.
-    glue.beatPattern().row(hem::midi::DrumLane::Deep808Sub ).steps[0].on = true;
-    glue.beatPattern().row(hem::midi::DrumLane::BanjoRoll   ).steps[2].on = true;
-    glue.beatPattern().row(hem::midi::DrumLane::FiddleChop  ).steps[4].on = true;
+    glue.editBeatPattern()->row(hem::midi::DrumLane::Deep808Sub ).steps[0].on = true;
+    glue.editBeatPattern()->row(hem::midi::DrumLane::BanjoRoll   ).steps[2].on = true;
+    glue.editBeatPattern()->row(hem::midi::DrumLane::FiddleChop  ).steps[4].on = true;
     hem::audio::AudioIo io(48000.0, 512, glue, bus);
 
     // Silent while stopped.
@@ -836,8 +825,8 @@ void gate_AudioIo_MetronomeClicks() {
 
     // Silence the beat pattern so the metronome is the only sound source.
     for (int lane = 0; lane < hem::midi::kDrumLanes; ++lane) {
-        auto& row = glue.beatPattern().row(static_cast<hem::midi::DrumLane>(lane));
-        for (auto& s : row.steps) s.on = false;
+        auto edit = glue.editBeatPattern();
+        for (auto& s : edit->row(static_cast<hem::midi::DrumLane>(lane)).steps) s.on = false;
     }
 
     hem::audio::AudioIo io(sr, block, glue, bus);
@@ -1043,7 +1032,7 @@ void gate_ProjectCommands_Dispatch() {
     std::error_code ec; std::filesystem::create_directories(dir, ec);
 
     // Prime: add a beat so the bounce is non-silent.
-    glue.beatPattern().row(hem::midi::DrumLane::Deep808Sub).steps[0].on = true;
+    glue.editBeatPattern()->row(hem::midi::DrumLane::Deep808Sub).steps[0].on = true;
 
     // FileBounceMaster -> wav file appears.
     bus.fire(hem::ui::ParamId::FileBounceMaster);
@@ -1162,6 +1151,7 @@ void gate_Timeline_ImportAndRender() {
 
     // Mute test: muting the track should zero the clip's region.
     tl.track(tIdx).setMute(true);
+    tl.rebuildSnapshot();
     std::fill(out.begin(), out.end(), 0.0f);
     tl.renderBlock(0, 2000, out.data());
     float muted = 0.0f;
@@ -1173,6 +1163,7 @@ void gate_Timeline_ImportAndRender() {
     // Solo of a different (empty) track must silence the lead track too.
     const int empty = tl.addTrack("Empty");
     tl.track(empty).setSolo(true);
+    tl.rebuildSnapshot();
     std::fill(out.begin(), out.end(), 0.0f);
     tl.renderBlock(0, 2000, out.data());
     float soloBleed = 0.0f;
@@ -1187,8 +1178,8 @@ void gate_BounceEngine_MasterAndStems() {
     hem::ui::ParamBus   bus;
     hem::ui::EngineGlue glue(48000.0);
     glue.sync(bus);
-    glue.beatPattern().row(hem::midi::DrumLane::Deep808Sub).steps[0].on = true;
-    glue.beatPattern().row(hem::midi::DrumLane::BanjoRoll ).steps[2].on = true;
+    glue.editBeatPattern()->row(hem::midi::DrumLane::Deep808Sub).steps[0].on = true;
+    glue.editBeatPattern()->row(hem::midi::DrumLane::BanjoRoll ).steps[2].on = true;
 
     const std::string master = "build/_bounce_master.wav";
     const bool mOk = hem::project::bounceToWav(glue, bus, master, 0.6);
@@ -1335,6 +1326,8 @@ int main() {
     gate_CaptureBuffer_RecordAndCommit();
     gate_AudioIo_LiveInputPipeline();
     gate_AudioIo_MetronomeClicks();
+
+    hem::test::runRealtimeGates();
 
     std::printf("---------------------------------------------------------------\n");
     std::printf("Results: %d passed, %d failed\n", g_passes, g_fails);

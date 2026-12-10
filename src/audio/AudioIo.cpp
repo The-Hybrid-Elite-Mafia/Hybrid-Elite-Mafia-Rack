@@ -5,27 +5,46 @@
 
 #include <algorithm>
 #include <cmath>
-#include <vector>
 
 namespace hem::audio {
 
 AudioIo::AudioIo(double sampleRate, std::size_t blockSize,
-                 hem::ui::EngineGlue& glue, hem::ui::ParamBus& bus)
-    : sr_(sampleRate), block_(blockSize),
-      glue_(glue), bus_(bus),
+                 hem::ui::EngineGlue& glue, const hem::ui::ParamBus& bus,
+                 Mode mode)
+    : sr_(sampleRate), block_(std::max<std::size_t>(blockSize, 1)),
+      glue_(glue), bus_(bus), mode_(mode),
+      tlScratch_(block_ * 2, 0.0f),
       capture_(static_cast<int>(sampleRate)) {}
 
-void AudioIo::processBlock(const float* inInterleaved, float* outInterleaved) {
-    if (!outInterleaved) return;
+void AudioIo::processBlock(const float* inInterleaved, float* outInterleaved) noexcept {
+    process(inInterleaved, outInterleaved, block_);
+}
 
-    // Live input capture: forward every incoming frame to the capture
-    // buffer, which itself only appends when it has been armed. Armed
-    // state is driven by Track_RecordArm in sync() + EngineGlue below.
-    const bool recording =
-        glue_.transport().state() == hem::Transport::State::Recording;
-    capture_.setArmed(recording && bus_.get(hem::ui::ParamId::Track_RecordArm) >= 0.5f);
-    if (inInterleaved) {
-        capture_.pushInput(inInterleaved, block_, inputChannels_);
+void AudioIo::process(const float* inInterleaved, float* outInterleaved,
+                      std::size_t numFrames) noexcept {
+    if (!outInterleaved) return;
+    const auto inStride = static_cast<std::size_t>(std::max(inputChannels_, 0));
+    std::size_t done = 0;
+    while (done < numFrames) {
+        const std::size_t n = std::min(block_, numFrames - done);
+        const float* in = (inInterleaved && inStride > 0)
+                        ? inInterleaved + done * inStride
+                        : nullptr;
+        renderChunk(in, outInterleaved + 2 * done, n);
+        done += n;
+    }
+}
+
+void AudioIo::renderChunk(const float* inInterleaved, float* outInterleaved,
+                          std::size_t n) noexcept {
+    const hem::Transport::State state = glue_.transport().state();
+
+    if (mode_ == Mode::Live) {
+        const bool recording = (state == hem::Transport::State::Recording);
+        capture_.setArmed(recording &&
+                          bus_.get(hem::ui::ParamId::Track_RecordArm) >= 0.5f);
+        if (inInterleaved)
+            capture_.pushInput(inInterleaved, n, inputChannels_);
     }
 
     const auto snap = glue_.audioSnapshot();
@@ -33,25 +52,26 @@ void AudioIo::processBlock(const float* inInterleaved, float* outInterleaved) {
                                std::min(300.0f, bus_.get(hem::ui::ParamId::SessionBpm)));
     const double stepSec = 60.0 / static_cast<double>(bpm) / 4.0;  // 1/16
 
-    auto& bp = glue_.beatPattern();
+    // One pinned beat pattern and one pinned timeline per chunk: both are
+    // immutable for as long as the pins live, whatever the UI thread does.
+    const auto  beatPin = glue_.beatSnapshot();
+    const auto& bp      = *beatPin;
     const bool transportPlaying =
-        glue_.transport().state() == hem::Transport::State::Playing ||
-        glue_.transport().state() == hem::Transport::State::Recording;
+        state == hem::Transport::State::Playing ||
+        state == hem::Transport::State::Recording;
     const bool metronomeOn =
+        mode_ == Mode::Live &&
         bus_.get(hem::ui::ParamId::TransportMetronome) >= 0.5f;
 
-    // Pre-render this block of the multi-track timeline (always-on; muted
-    // tracks and empty tracks cost ~0). Uses the audio thread's monotonic
-    // frame counter as the absolute timeline position.
-    std::vector<float> tlBuf(block_ * 2, 0.0f);
+    float* const tlBuf = tlScratch_.data();
     if (transportPlaying) {
-        glue_.timeline().renderBlock(
-            static_cast<std::int64_t>(written_),
-            static_cast<int>(block_),
-            tlBuf.data());
+        const auto tlPin = glue_.timeline().acquireSnapshot();
+        hem::Timeline::renderBlockFrom(*tlPin,
+                                       static_cast<std::int64_t>(written_),
+                                       static_cast<int>(n), tlBuf);
     }
 
-    for (std::size_t i = 0; i < block_; ++i) {
+    for (std::size_t i = 0; i < n; ++i) {
         if (!transportPlaying) { outInterleaved[2*i] = 0.0f; outInterleaved[2*i+1] = 0.0f; continue; }
         // Advance the beat step accumulator.
         beatAccumSec_ += 1.0 / sr_;
@@ -122,8 +142,8 @@ void AudioIo::processBlock(const float* inInterleaved, float* outInterleaved) {
         outInterleaved[2 * i + 1] = r;
     }
 
-    glue_.transport().advance(static_cast<int>(block_));
-    written_ += block_;
+    glue_.transport().advance(static_cast<int>(n));
+    written_ += n;
 }
 
 } // namespace hem::audio

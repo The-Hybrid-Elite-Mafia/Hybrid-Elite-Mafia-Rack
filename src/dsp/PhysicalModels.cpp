@@ -2,34 +2,52 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <numbers>
 
 namespace hem::dsp {
 
 // ---- KarplusStrong --------------------------------------------------------
 
+KarplusStrong::KarplusStrong() { reserveLines(); }
+
+void KarplusStrong::setSampleRate(double sr) {
+    sampleRate_ = (sr > 0.0) ? sr : 48000.0;
+    reserveLines();
+}
+
+void KarplusStrong::reserveLines() {
+    const auto maxLen = static_cast<std::size_t>(
+        std::ceil(sampleRate_ / static_cast<double>(kMinPitchHz)
+                  * static_cast<double>(kMaxTension))) + 4;
+    line_.reserve(maxLen);
+    seed_.reserve(maxLen);
+}
+
 void KarplusStrong::pluck(float pitchHz, float brightness, float pickPosition, float tension) noexcept {
-    if (pitchHz <= 20.0f) pitchHz = 20.0f;
+    pitchHz = std::max(pitchHz, kMinPitchHz);
+    tension = std::clamp(tension, 0.01f, kMaxTension);
     const double period = sampleRate_ / static_cast<double>(pitchHz) * static_cast<double>(tension);
-    const std::size_t len = std::max<std::size_t>(4,
-        static_cast<std::size_t>(std::round(period)));
+    const std::size_t len = std::clamp<std::size_t>(
+        static_cast<std::size_t>(std::round(period)), 4, line_.capacity());
     line_.assign(len, 0.0f);
 
     // Pick-position comb excitation: noise minus a delayed copy of itself.
-    std::mt19937 rng(0xC0FFEEu + len);
+    std::mt19937 rng(0xC0FFEEu + static_cast<std::uint32_t>(len));
     std::uniform_real_distribution<float> dist(-1.0f, 1.0f);
     const std::size_t pickOffset =
         std::max<std::size_t>(1, static_cast<std::size_t>(
             static_cast<double>(pickPosition) * static_cast<double>(len)));
-    std::vector<float> seed(len);
-    for (auto& s : seed) s = dist(rng);
+    seed_.resize(len);
+    for (auto& s : seed_) s = dist(rng);
     for (std::size_t i = 0; i < len; ++i) {
         const std::size_t j = (i + pickOffset) % len;
-        line_[i] = 0.5f * (seed[i] - seed[j]);
+        line_[i] = 0.5f * (seed_[i] - seed_[j]);
     }
 
     damping_   = 0.5f + 0.49f * brightness;   // bright strings decay slower per cycle
     writeIdx_  = 0;
+    silentRun_ = 0;
     active_    = true;
 }
 
@@ -41,25 +59,36 @@ float KarplusStrong::process() noexcept {
     const float next = damping_ * 0.5f * (line_[a] + line_[b]);
     line_[a] = next;
     writeIdx_ = b;
+    // Go idle once the string has rung out, so a silent voice costs nothing.
     if (std::fabs(next) < 1e-6f && std::fabs(out) < 1e-6f) {
-        // Track quiescence crudely: after thousands of samples of silence,
-        // stop iterating. The caller can always re-pluck.
-        static thread_local int silentCount = 0;
-        if (++silentCount > 2048) { active_ = false; silentCount = 0; }
+        if (++silentRun_ > 2048) { active_ = false; silentRun_ = 0; }
     } else {
-        thread_local int silentCount = 0;
-        silentCount = 0;
-        (void)silentCount;
+        silentRun_ = 0;
     }
     return out;
 }
 
 // ---- BowedString ----------------------------------------------------------
 
+BowedString::BowedString() { reserveLines(); }
+
+void BowedString::setSampleRate(double sr) {
+    sampleRate_ = (sr > 0.0) ? sr : 48000.0;
+    reserveLines();
+}
+
+void BowedString::reserveLines() {
+    const auto maxLen = static_cast<std::size_t>(
+        std::ceil(sampleRate_ / static_cast<double>(kMinPitchHz))) + 8;
+    upper_.reserve(maxLen);
+    lower_.reserve(maxLen);
+}
+
 void BowedString::bow(float pitchHz, float bowForce, float bowVelocity) noexcept {
-    if (pitchHz <= 40.0f) pitchHz = 40.0f;
+    pitchHz = std::max(pitchHz, kMinPitchHz);
     const double period = sampleRate_ / static_cast<double>(pitchHz);
-    const std::size_t total = std::max<std::size_t>(8, static_cast<std::size_t>(std::round(period)));
+    const std::size_t total = std::clamp<std::size_t>(
+        static_cast<std::size_t>(std::round(period)), 8, upper_.capacity());
     upper_.assign(total, 0.0f);
     lower_.assign(total, 0.0f);
     nutIdx_      = 0;

@@ -96,7 +96,7 @@ bool SfzInstrument::writeSfz(const std::string& path, const std::vector<SfzRegio
                          static_cast<long long>(r.loopStart),
                          static_cast<long long>(r.loopEnd));
         }
-        std::fprintf(f, "volume=%.2f tune=%d\n\n", r.volumeDb, r.tuneCents);
+        std::fprintf(f, "volume=%.2f tune=%d\n\n", static_cast<double>(r.volumeDb), r.tuneCents);
     }
     std::fclose(f);
     return true;

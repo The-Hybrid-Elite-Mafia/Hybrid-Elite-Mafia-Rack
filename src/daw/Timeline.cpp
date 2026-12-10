@@ -18,10 +18,13 @@ void Track::addClip(std::shared_ptr<SourceBuffer> src, ClipPlacement place,
     clips_.push_back(std::move(c));
 }
 
-Timeline::Timeline(int sampleRate) : sampleRate_(sampleRate) {}
+Timeline::Timeline(int sampleRate) : sampleRate_(sampleRate) {
+    rebuildSnapshot();
+}
 
 int Timeline::addTrack(std::string name) {
     tracks_.emplace_back(std::move(name));
+    rebuildSnapshot();
     return static_cast<int>(tracks_.size()) - 1;
 }
 
@@ -42,10 +45,27 @@ bool Timeline::importWav(int trackIdx, const std::string& wavPath,
     place.sourceOffsetSamples  = 0;
     place.gainLinear           = clipGain;
 
-    tracks_[static_cast<std::size_t>(trackIdx)].addClip(
-        std::move(src), place,
-        wavPath.substr(wavPath.find_last_of("/\\") + 1));
+    return addClipToTrack(trackIdx, std::move(src), place,
+                          wavPath.substr(wavPath.find_last_of("/\\") + 1));
+}
+
+bool Timeline::addClipToTrack(int trackIdx, std::shared_ptr<SourceBuffer> src,
+                              ClipPlacement place, std::string name) {
+    if (trackIdx < 0 || trackIdx >= numTracks() || !src) return false;
+    tracks_[static_cast<std::size_t>(trackIdx)].addClip(std::move(src), place,
+                                                       std::move(name));
+    rebuildSnapshot();
     return true;
+}
+
+void Timeline::clear() {
+    tracks_.clear();
+    rebuildSnapshot();
+}
+
+void Timeline::assignTracksFrom(const Timeline& other) {
+    tracks_ = other.tracks_;
+    rebuildSnapshot();
 }
 
 bool Timeline::anyTrackSoloed() const noexcept {
@@ -53,27 +73,51 @@ bool Timeline::anyTrackSoloed() const noexcept {
     return false;
 }
 
+void Timeline::rebuildSnapshot() {
+    auto fresh        = std::make_unique<TimelineSnapshot>();
+    fresh->sampleRate = sampleRate_;
+    fresh->tracks.reserve(tracks_.size());
+    for (const auto& tr : tracks_) {
+        TrackSnap ts;
+        ts.gain  = tr.gain();
+        ts.pan   = tr.pan();
+        ts.mute  = tr.mute();
+        ts.solo  = tr.solo();
+        ts.clips = tr.clips();
+        fresh->anySolo = fresh->anySolo || ts.solo;
+        fresh->tracks.push_back(std::move(ts));
+    }
+    cell_.publish(std::move(fresh));
+}
+
 void Timeline::renderBlock(std::int64_t tlStart, int numFrames,
                            float* outStereo) const noexcept {
+    const SnapshotPin snap = cell_.pin();
+    renderBlockFrom(*snap, tlStart, numFrames, outStereo);
+}
+
+void Timeline::renderBlockFrom(const TimelineSnapshot& s,
+                               std::int64_t tlStart, int numFrames,
+                               float* outStereo) noexcept {
     if (!outStereo || numFrames <= 0) return;
     for (int i = 0; i < numFrames; ++i) {
         outStereo[2 * i    ] = 0.0f;
         outStereo[2 * i + 1] = 0.0f;
     }
-    const bool soloing = anyTrackSoloed();
+    const bool soloing = s.anySolo;
 
-    for (const auto& tr : tracks_) {
-        if (tr.mute())             continue;
-        if (soloing && !tr.solo()) continue;
+    for (const auto& tr : s.tracks) {
+        if (tr.mute)             continue;
+        if (soloing && !tr.solo) continue;
 
-        const float g   = tr.gain();
-        const float pan = std::clamp(tr.pan(), -1.0f, 1.0f);
+        const float g   = tr.gain;
+        const float pan = std::clamp(tr.pan, -1.0f, 1.0f);
         // Equal-power pan.
         const float ang = (pan + 1.0f) * 0.25f * 3.14159265358979f;
         const float gL  = std::cos(ang) * g;
         const float gR  = std::sin(ang) * g;
 
-        for (const auto& cot : tr.clips()) {
+        for (const auto& cot : tr.clips) {
             const auto& pl   = cot.clip.placement();
             const auto  src  = cot.source.get();
             if (!src || src->channels.empty())    continue;

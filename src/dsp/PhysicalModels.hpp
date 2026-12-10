@@ -14,11 +14,20 @@ namespace hem::dsp {
 // -----------------------------------------------------------------------
 class KarplusStrong {
 public:
-    void setSampleRate(double sr) noexcept { sampleRate_ = (sr > 0.0) ? sr : 48000.0; }
+    static constexpr float kMinPitchHz = 20.0f;
+    static constexpr float kMaxTension = 4.0f;
+
+    KarplusStrong();
+
+    // Sizes the delay line for the lowest pitch at this rate. Allocates:
+    // call it during setup, never from the audio thread.
+    void setSampleRate(double sr);
 
     // Pluck the string. pitchHz sets the fundamental; brightness in [0..1]
     // controls the damping (higher = brighter), pickPosition in [0..1]
-    // shifts the exciter spectrum, tension scales delay-line length.
+    // shifts the exciter spectrum, tension in (0..kMaxTension] scales
+    // delay-line length. Real-time safe: reuses storage sized by
+    // setSampleRate().
     void pluck(float pitchHz, float brightness = 0.5f, float pickPosition = 0.5f,
                float tension = 1.0f) noexcept;
 
@@ -27,10 +36,14 @@ public:
     void  stop() noexcept { active_ = false; writeIdx_ = 0; }
 
 private:
+    void reserveLines();
+
     double             sampleRate_   = 48000.0;
     std::vector<float> line_{};
+    std::vector<float> seed_{};      // pluck() noise scratch
     std::size_t        writeIdx_     = 0;
     float              damping_      = 0.5f;
+    int                silentRun_    = 0;
     bool               active_       = false;
 };
 
@@ -41,14 +54,23 @@ private:
 // -----------------------------------------------------------------------
 class BowedString {
 public:
-    void setSampleRate(double sr) noexcept { sampleRate_ = (sr > 0.0) ? sr : 48000.0; }
+    static constexpr float kMinPitchHz = 40.0f;
 
+    BowedString();
+
+    // Sizes both delay lines for the lowest pitch at this rate. Allocates:
+    // call it during setup, never from the audio thread.
+    void setSampleRate(double sr);
+
+    // Start bowing. Real-time safe: reuses storage sized by setSampleRate().
     void bow(float pitchHz, float bowForce = 0.6f, float bowVelocity = 0.5f) noexcept;
     bool active() const noexcept { return active_; }
     float process() noexcept;
     void  stop() noexcept { active_ = false; }
 
 private:
+    void reserveLines();
+
     double             sampleRate_ = 48000.0;
     std::vector<float> upper_{};
     std::vector<float> lower_{};

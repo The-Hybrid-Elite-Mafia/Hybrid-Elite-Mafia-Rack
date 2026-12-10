@@ -1,7 +1,6 @@
 #include "audio/MiniaudioBackend.hpp"
 
-#include <algorithm>
-#include <vector>
+#include <cstddef>
 
 // Single-translation-unit miniaudio build. Isolated here so the giant
 // header never reaches the rest of the codebase.
@@ -22,31 +21,13 @@ MiniaudioBackend::MiniaudioBackend(AudioIo& io)
 
 MiniaudioBackend::~MiniaudioBackend() { stop(); }
 
+// Runs on the device's real-time thread: no allocation, no locks.
 static void miniaudio_data_callback(ma_device* dev, void* out,
                                     const void* in, ma_uint32 frames) {
     auto* io = static_cast<hem::audio::AudioIo*>(dev->pUserData);
     if (!io || !out || frames == 0) return;
-    float* outF        = static_cast<float*>(out);
-    const float* inF   = static_cast<const float*>(in);
-    const std::size_t block = io->blockSize();
-    const int inCh     = io->inputChannels();
-    ma_uint32 done = 0;
-    while (done < frames) {
-        const std::size_t n = std::min<std::size_t>(
-            block, static_cast<std::size_t>(frames - done));
-        const float* inPtr = inF
-            ? inF + static_cast<std::size_t>(done) * static_cast<std::size_t>(inCh)
-            : nullptr;
-        if (n == block) {
-            io->processBlock(inPtr, outF + 2u * done);
-        } else {
-            static thread_local std::vector<float> scratch;
-            scratch.assign(block * 2u, 0.0f);
-            io->processBlock(inPtr, scratch.data());
-            for (std::size_t i = 0; i < n * 2u; ++i) outF[2u * done + i] = scratch[i];
-        }
-        done += static_cast<ma_uint32>(n);
-    }
+    io->process(static_cast<const float*>(in), static_cast<float*>(out),
+                static_cast<std::size_t>(frames));
 }
 
 bool MiniaudioBackend::start() {

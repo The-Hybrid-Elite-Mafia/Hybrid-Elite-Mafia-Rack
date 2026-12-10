@@ -1,6 +1,8 @@
 #include "project/ProjectCommands.hpp"
 
 #include "daw/Timeline.hpp"
+#include "daw/Transport.hpp"
+#include "midi/PatternForge.hpp"
 #include "project/BounceEngine.hpp"
 #include "project/HemProject.hpp"
 #include "project/WavIo.hpp"
@@ -82,25 +84,26 @@ HemProject snapshotFromGlue(hem::ui::EngineGlue& glue, hem::ui::ParamBus& bus,
     return p;
 }
 
+// Replace the timeline with the project's tracks and clips. The new
+// content is assembled off to the side and swapped in with one publish,
+// so the audio thread plays either the old project or the complete new
+// one, never a half-loaded mix.
 void restoreClipsIntoGlue(const HemProject& p, hem::ui::EngineGlue& glue,
                           const std::string& projFileDir) {
-    auto& tl = glue.timeline();
-    // Add any missing tracks so clip indices resolve.
+    hem::Timeline fresh(glue.timeline().sampleRate());
     for (std::size_t i = 0; i < p.tracks.size(); ++i) {
-        while (tl.numTracks() <= static_cast<int>(i))
-            tl.addTrack(p.tracks[i].name);
-        tl.track(static_cast<int>(i)).setName(p.tracks[i].name);
-        tl.track(static_cast<int>(i)).setGain(
-            std::pow(10.0f, p.tracks[i].volumeDb / 20.0f));
-        tl.track(static_cast<int>(i)).setPan (p.tracks[i].pan);
-        tl.track(static_cast<int>(i)).setMute(p.tracks[i].muted);
-        tl.track(static_cast<int>(i)).setSolo(p.tracks[i].solo);
+        const int idx = fresh.addTrack(p.tracks[i].name);
+        fresh.track(idx).setGain(std::pow(10.0f, p.tracks[i].volumeDb / 20.0f));
+        fresh.track(idx).setPan (p.tracks[i].pan);
+        fresh.track(idx).setMute(p.tracks[i].muted);
+        fresh.track(idx).setSolo(p.tracks[i].solo);
     }
     for (const auto& c : p.audioClips) {
-        if (c.trackIndex < 0 || c.trackIndex >= tl.numTracks()) continue;
-        const std::string path = c.wavPath.rfind('/') == 0
-            ? c.wavPath
-            : (projFileDir + "/" + c.wavPath);
+        if (c.trackIndex < 0 || c.trackIndex >= fresh.numTracks()) continue;
+        const std::filesystem::path stored(c.wavPath);
+        const std::string path = stored.is_absolute()
+            ? stored.string()
+            : (std::filesystem::path(projFileDir) / stored).string();
         auto wav = readWav(path);
         if (wav.numFrames() == 0) continue;
         auto src = std::make_shared<hem::SourceBuffer>();
@@ -115,8 +118,9 @@ void restoreClipsIntoGlue(const HemProject& p, hem::ui::EngineGlue& glue,
         pl.fadeInSamples        = c.fadeInSamples;
         pl.fadeOutSamples       = c.fadeOutSamples;
         pl.looped               = c.looped;
-        tl.track(c.trackIndex).addClip(std::move(src), pl, c.name);
+        fresh.track(c.trackIndex).addClip(std::move(src), pl, c.name);
     }
+    glue.timeline().assignTracksFrom(fresh);
 }
 
 } // namespace
@@ -128,10 +132,14 @@ std::string dispatchFileCommands(hem::ui::EngineGlue& glue,
     std::filesystem::create_directories(projectDir, ec);
 
     if (bus.consume(hem::ui::ParamId::FileNew)) {
-        auto& tl = glue.timeline();
-        while (tl.numTracks() > 0) tl.track(0).clips().clear(),
-                                    (void)0;  // can't remove tracks today
-        return "[FILE] New project (cleared all clips).";
+        const int tracks = glue.timeline().numTracks();
+        glue.transport().setState(hem::Transport::State::Stopped);
+        glue.transport().setPositionSamples(0);
+        glue.timeline().clear();
+        glue.setBeatPattern(hem::midi::generateCountryTrapPattern());
+        bus.resetToDefaults();
+        return "[FILE] New project (removed " + std::to_string(tracks) +
+               " track(s), controls back to defaults).";
     }
 
     if (bus.consume(hem::ui::ParamId::FileSave)) {

@@ -42,9 +42,9 @@ float Yin::estimate(const float* frame, std::size_t frameSize) noexcept {
     }
 
     // Step 3: absolute threshold search within the requested frequency range.
-    const std::size_t tauMin = static_cast<std::size_t>(sampleRate_ / maxHz_);
+    const std::size_t tauMin = static_cast<std::size_t>(sampleRate_ / static_cast<double>(maxHz_));
     const std::size_t tauMax = std::min(N - 1,
-                                        static_cast<std::size_t>(sampleRate_ / minHz_));
+                                        static_cast<std::size_t>(sampleRate_ / static_cast<double>(minHz_)));
     std::size_t bestTau = 0;
     for (std::size_t tau = std::max<std::size_t>(tauMin, 2); tau < tauMax; ++tau) {
         if (cmndf_[tau] < threshold_) {

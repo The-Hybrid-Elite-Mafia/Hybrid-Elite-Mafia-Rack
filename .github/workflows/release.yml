@@ -8,8 +8,11 @@ on:
       - 'v*.*.*-beta*'
   workflow_dispatch:
 
+# RELEASES ARE FROZEN. The job below is switched off until every known
+# defect is fixed and verified on real hardware. Do not push version tags.
 jobs:
   build-windows:
+    if: ${{ false }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4

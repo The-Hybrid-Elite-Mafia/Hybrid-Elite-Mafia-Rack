@@ -8,7 +8,7 @@ namespace hem::dsp {
 
 namespace {
 
-bool isPow2(std::size_t n) noexcept { return n != 0 && (n & (n - 1)) == 0; }
+[[maybe_unused]] bool isPow2(std::size_t n) noexcept { return n != 0 && (n & (n - 1)) == 0; }
 
 std::size_t bitReverseIndex(std::size_t x, int bits) noexcept {
     std::size_t r = 0;

@@ -21,7 +21,7 @@ std::vector<float> Wsola::process(const float* input, std::size_t numSamples,
 
     const double hopAnal = static_cast<double>(hopSynth_) / static_cast<double>(stretch);
     const std::size_t outputLen = static_cast<std::size_t>(
-        std::ceil(static_cast<double>(numSamples) * static_cast<double>(stretch)) + frame_);
+        std::ceil(static_cast<double>(numSamples) * static_cast<double>(stretch)) + static_cast<double>(frame_));
 
     std::vector<float> output(outputLen, 0.0f);
     std::vector<float> normalizer(outputLen, 0.0f);

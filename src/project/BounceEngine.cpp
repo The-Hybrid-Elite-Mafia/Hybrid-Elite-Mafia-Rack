@@ -5,27 +5,51 @@
 #include "ui/EngineGlue.hpp"
 #include "ui/ParamBus.hpp"
 
-#include <array>
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <system_error>
 #include <vector>
 
 namespace hem::project {
 
-static void renderToStereo(hem::ui::EngineGlue& glue, hem::ui::ParamBus& bus,
-                           double seconds, WavBuffer& out) {
-    const double sr      = 48000.0;
+namespace {
+
+using Prepare = std::function<void(hem::ui::EngineGlue&)>;
+
+void silenceBeatLanes(hem::ui::EngineGlue& g, int keepLane) {
+    auto edit = g.editBeatPattern();
+    for (int lane = 0; lane < hem::midi::kDrumLanes; ++lane) {
+        if (lane == keepLane) continue;
+        for (auto& st : edit->row(static_cast<hem::midi::DrumLane>(lane)).steps)
+            st.on = false;
+    }
+}
+
+// Render `seconds` of `live`'s project on a private engine. `prepare`
+// may adjust the private copy (solo a lane, mute tracks) before rendering.
+void renderToStereo(const hem::ui::EngineGlue& live,
+                    const hem::ui::ParamBus&   bus,
+                    double seconds, WavBuffer& out,
+                    const Prepare& prepare = {}) {
+    const double      sr    = live.sampleRate();
     const std::size_t block = 512;
     const std::size_t totalFrames =
         static_cast<std::size_t>(seconds * sr + 0.5);
 
-    // Force transport to Playing so the beat clock advances.
-    bus.fire(hem::ui::ParamId::TransportPlay);
-    glue.sync(bus);
+    hem::ui::EngineGlue offline(sr);
+    offline.copyProjectStateFrom(live);
+    offline.pullParams(bus);
+    if (prepare) prepare(offline);
 
-    hem::audio::AudioIo io(sr, block, glue, bus);
+    offline.transport().setBpm(static_cast<double>(bus.get(hem::ui::ParamId::SessionBpm)));
+    offline.transport().setPositionSamples(0);
+    offline.transport().setState(hem::Transport::State::Playing);
+
+    hem::audio::AudioIo io(sr, block, offline, bus,
+                           hem::audio::AudioIo::Mode::Offline);
 
     out.sampleRate  = static_cast<int>(sr);
     out.numChannels = 2;
@@ -42,107 +66,71 @@ static void renderToStereo(hem::ui::EngineGlue& glue, hem::ui::ParamBus& bus,
         }
         written += n;
     }
-
-    // Leave the transport Stopped afterwards so real-time playback isn't
-    // surprised by a lingering "Playing" state from an offline bounce.
-    glue.transport().setState(hem::Transport::State::Stopped);
 }
 
-bool bounceToWav(hem::ui::EngineGlue& glue, hem::ui::ParamBus& bus,
+} // namespace
+
+WavBuffer renderMix(const hem::ui::EngineGlue& glue, const hem::ui::ParamBus& bus,
+                    double seconds) {
+    WavBuffer buf;
+    renderToStereo(glue, bus, std::max(seconds, 0.0), buf);
+    return buf;
+}
+
+bool bounceToWav(const hem::ui::EngineGlue& glue, const hem::ui::ParamBus& bus,
                  const std::string& outPath, double seconds, WavFormat fmt) {
     if (seconds <= 0.0) return false;
-    WavBuffer buf;
-    renderToStereo(glue, bus, seconds, buf);
-    return writeWav(outPath, buf, fmt);
+    return writeWav(outPath, renderMix(glue, bus, seconds), fmt);
 }
 
-bool bounceStemsToDir(hem::ui::EngineGlue& glue, hem::ui::ParamBus& bus,
+bool bounceStemsToDir(const hem::ui::EngineGlue& glue, const hem::ui::ParamBus& bus,
                       const std::string& outDir, double seconds, WavFormat fmt) {
     if (seconds <= 0.0) return false;
 
     std::error_code ec;
     std::filesystem::create_directories(outDir, ec);
 
-    // Snapshot every row's "on" bits so we can restore after each solo pass.
-    auto& bp = glue.beatPattern();
-    std::array<std::array<bool, hem::midi::kStepCount>,
-               static_cast<std::size_t>(hem::midi::kDrumLanes)> original{};
-    for (int lane = 0; lane < hem::midi::kDrumLanes; ++lane) {
-        auto& row = bp.row(static_cast<hem::midi::DrumLane>(lane));
-        for (int s = 0; s < hem::midi::kStepCount; ++s)
-            original[static_cast<std::size_t>(lane)][static_cast<std::size_t>(s)] =
-                row.steps[static_cast<std::size_t>(s)].on;
-    }
-
     const char* const names[] = {"01_808.wav","02_hats.wav","03_banjo.wav",
                                  "04_slide.wav","05_fiddle.wav"};
     bool allOk = true;
     for (int lane = 0; lane < hem::midi::kDrumLanes; ++lane) {
-        // Solo: only this lane keeps its original steps.
-        for (int other = 0; other < hem::midi::kDrumLanes; ++other) {
-            if (other == lane) continue;
-            auto& row = bp.row(static_cast<hem::midi::DrumLane>(other));
-            for (auto& st : row.steps) st.on = false;
-        }
         WavBuffer buf;
-        renderToStereo(glue, bus, seconds, buf);
+        renderToStereo(glue, bus, seconds, buf, [lane](hem::ui::EngineGlue& g) {
+            silenceBeatLanes(g, lane);
+            auto& tl = g.timeline();
+            for (int j = 0; j < tl.numTracks(); ++j) tl.track(j).setMute(true);
+            tl.rebuildSnapshot();
+        });
         const std::string path = outDir + "/" + names[lane];
         if (!writeWav(path, buf, fmt)) allOk = false;
-
-        // Restore all lanes before the next pass.
-        for (int other = 0; other < hem::midi::kDrumLanes; ++other) {
-            auto& row = bp.row(static_cast<hem::midi::DrumLane>(other));
-            for (int s = 0; s < hem::midi::kStepCount; ++s)
-                row.steps[static_cast<std::size_t>(s)].on =
-                    original[static_cast<std::size_t>(other)][static_cast<std::size_t>(s)];
-        }
     }
     return allOk;
 }
 
-int bounceTimelineStemsToDir(hem::ui::EngineGlue& glue, hem::ui::ParamBus& bus,
+int bounceTimelineStemsToDir(const hem::ui::EngineGlue& glue,
+                             const hem::ui::ParamBus& bus,
                              const std::string& outDir, double seconds,
                              WavFormat fmt) {
-    if (seconds <= 0.0 || glue.timeline().numTracks() == 0) return 0;
+    const int N = glue.timeline().numTracks();
+    if (seconds <= 0.0 || N == 0) return 0;
 
     std::error_code ec;
     std::filesystem::create_directories(outDir, ec);
 
-    // Snapshot and silence every beat lane (stems should be clip-only).
-    auto& bp = glue.beatPattern();
-    std::array<std::array<bool, hem::midi::kStepCount>,
-               static_cast<std::size_t>(hem::midi::kDrumLanes)> original{};
-    for (int lane = 0; lane < hem::midi::kDrumLanes; ++lane) {
-        auto& row = bp.row(static_cast<hem::midi::DrumLane>(lane));
-        for (int s = 0; s < hem::midi::kStepCount; ++s) {
-            original[static_cast<std::size_t>(lane)][static_cast<std::size_t>(s)] =
-                row.steps[static_cast<std::size_t>(s)].on;
-            row.steps[static_cast<std::size_t>(s)].on = false;
-        }
-    }
-
-    // Snapshot every track's mute/solo so we can restore at the end.
-    const int N = glue.timeline().numTracks();
-    std::vector<bool> mutes(static_cast<std::size_t>(N));
-    std::vector<bool> solos(static_cast<std::size_t>(N));
-    for (int i = 0; i < N; ++i) {
-        mutes[static_cast<std::size_t>(i)] = glue.timeline().track(i).mute();
-        solos[static_cast<std::size_t>(i)] = glue.timeline().track(i).solo();
-    }
-
     int written = 0;
     for (int i = 0; i < N; ++i) {
-        // Solo-render this track only: mute every other, un-mute this.
-        for (int j = 0; j < N; ++j) {
-            auto& tr = glue.timeline().track(j);
-            tr.setMute(j != i);
-            tr.setSolo(false);
-        }
-
         WavBuffer buf;
-        renderToStereo(glue, bus, seconds, buf);
+        renderToStereo(glue, bus, seconds, buf, [i](hem::ui::EngineGlue& g) {
+            silenceBeatLanes(g, -1);
+            auto& tl = g.timeline();
+            for (int j = 0; j < tl.numTracks(); ++j) {
+                tl.track(j).setMute(j != i);
+                tl.track(j).setSolo(false);
+            }
+            tl.rebuildSnapshot();
+        });
 
-        char num[8];
+        char num[16];
         std::snprintf(num, sizeof(num), "%02d_", i + 1);
         std::string safeName = glue.timeline().track(i).name();
         for (auto& c : safeName) {
@@ -152,18 +140,6 @@ int bounceTimelineStemsToDir(hem::ui::EngineGlue& glue, hem::ui::ParamBus& bus,
         }
         const std::string path = outDir + "/" + num + safeName + ".wav";
         if (writeWav(path, buf, fmt)) ++written;
-    }
-
-    // Restore mute/solo + beat grid.
-    for (int i = 0; i < N; ++i) {
-        glue.timeline().track(i).setMute(mutes[static_cast<std::size_t>(i)]);
-        glue.timeline().track(i).setSolo(solos[static_cast<std::size_t>(i)]);
-    }
-    for (int lane = 0; lane < hem::midi::kDrumLanes; ++lane) {
-        auto& row = bp.row(static_cast<hem::midi::DrumLane>(lane));
-        for (int s = 0; s < hem::midi::kStepCount; ++s)
-            row.steps[static_cast<std::size_t>(s)].on =
-                original[static_cast<std::size_t>(lane)][static_cast<std::size_t>(s)];
     }
     return written;
 }

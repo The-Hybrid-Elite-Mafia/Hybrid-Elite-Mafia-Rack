@@ -21,6 +21,7 @@ option(HEM_BUILD_UI          "Build the ImGui/GLFW/OpenGL UI (Windows only)"   O
 option(HEM_BUILD_VST3        "Build the VST3 host (Windows only)"              OFF)
 option(HEM_BUILD_AUDIO_IO    "Build the miniaudio WASAPI/ASIO backend"         ON)
 option(HEM_GENERATE_ASSETS   "Run the asset generator during build"            ON)
+option(HEM_WERROR            "Treat compiler warnings in HEM code as errors"   OFF)
 
 # --- Compiler warnings ----------------------------------------------------
 if(MSVC)
@@ -32,6 +33,14 @@ else()
                         -Wnon-virtual-dtor -Wold-style-cast -Wcast-align
                         -Wunused -Woverloaded-virtual -Wdouble-promotion
                         -Wformat=2)
+endif()
+
+if(HEM_WERROR)
+    if(MSVC)
+        add_compile_options(/WX)
+    else()
+        add_compile_options(-Werror)
+    endif()
 endif()
 
 if(HEM_ENABLE_AVX2)
@@ -195,10 +204,16 @@ endif()
 # --- Tests ----------------------------------------------------------------
 if(HEM_BUILD_TESTS)
     enable_testing()
-    add_executable(forge_verification tests/forge_verification.cpp)
+    add_executable(forge_verification
+        tests/forge_verification.cpp
+        tests/gates_realtime.cpp
+        tests/AllocProbe.cpp)
     target_link_libraries(forge_verification PRIVATE hem_core)
     target_include_directories(forge_verification PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR})
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+    find_package(Threads REQUIRED)
+    target_link_libraries(forge_verification PRIVATE Threads::Threads)
 
     # Make sure the assets exist before the test runs, so the manifest +
     # file-size verification gates have real PNGs to check.

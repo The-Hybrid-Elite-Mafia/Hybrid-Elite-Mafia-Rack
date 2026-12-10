@@ -19,7 +19,7 @@ jobs:
           sudo ln -sf /usr/bin/g++-13 /usr/local/bin/g++
           sudo ln -sf /usr/bin/gcc-13 /usr/local/bin/gcc
       - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DHEM_BUILD_TESTS=ON -DHEM_BUILD_AUDIO_IO=ON -DHEM_BUILD_UI=OFF
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DHEM_BUILD_TESTS=ON -DHEM_BUILD_AUDIO_IO=ON -DHEM_BUILD_UI=OFF -DHEM_WERROR=ON
       - name: Build
         run: cmake --build build -j
       - name: forge_verification
@@ -32,3 +32,41 @@ jobs:
           name: linux-snapshots
           path: build/snapshots/*.png
           if-no-files-found: ignore
+
+  # The same suite again with the compiler watching for data races between
+  # the audio and UI threads, and for memory errors.
+  sanitizers:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: thread
+            flags: "-fsanitize=thread"
+          - name: address-undefined
+            flags: "-fsanitize=address,undefined -fno-sanitize-recover=undefined"
+    name: sanitizer (${{ matrix.name }})
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build cmake g++-13
+          sudo ln -sf /usr/bin/g++-13 /usr/local/bin/g++
+          sudo ln -sf /usr/bin/gcc-13 /usr/local/bin/gcc
+          # ThreadSanitizer cannot map its shadow memory with the runner's default ASLR range.
+          sudo sysctl vm.mmap_rnd_bits=28
+      - name: Configure
+        run: >
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          -DHEM_BUILD_TESTS=ON -DHEM_BUILD_AUDIO_IO=ON -DHEM_BUILD_UI=OFF -DHEM_WERROR=ON
+          -DCMAKE_CXX_FLAGS="${{ matrix.flags }} -fno-omit-frame-pointer"
+          -DCMAKE_EXE_LINKER_FLAGS="${{ matrix.flags }}"
+      - name: Build
+        run: cmake --build build -j
+      - name: forge_verification under sanitizer
+        env:
+          TSAN_OPTIONS: halt_on_error=1
+          ASAN_OPTIONS: detect_leaks=1
+          UBSAN_OPTIONS: print_stacktrace=1
+        run: ./build/forge_verification

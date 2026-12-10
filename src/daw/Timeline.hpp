@@ -1,16 +1,17 @@
 #pragma once
 
+#include "core/SnapshotCell.hpp"
 #include "daw/Clip.hpp"
 
 #include <cstdint>
 #include <memory>
-#include <mutex>
 #include <string>
 #include <vector>
 
 namespace hem {
 
-// Owned, deinterleaved float audio backing an AudioClip.
+// Owned, deinterleaved float audio backing an AudioClip. Never mutated
+// after it has been handed to a track, so readers may share it freely.
 struct SourceBuffer {
     int                               sampleRate   = 0;
     int                               numChannels  = 0;
@@ -63,12 +64,36 @@ private:
     std::vector<ClipOnTimeline> clips_;
 };
 
-// Multi-track audio timeline. The sample rate is fixed at construction
-// (project sample rate). Render pulls a block starting at an absolute
-// timeline sample; it is safe to call from the audio thread as long as
-// no other thread mutates tracks/clips concurrently.
+// Immutable per-track view that renderBlock reads.
+struct TrackSnap {
+    float                       gain = 1.0f;
+    float                       pan  = 0.0f;
+    bool                        mute = false;
+    bool                        solo = false;
+    std::vector<ClipOnTimeline> clips;
+};
+
+// Immutable view of the whole timeline for one render block.
+struct TimelineSnapshot {
+    int                    sampleRate = 48000;
+    bool                   anySolo    = false;
+    std::vector<TrackSnap> tracks;
+};
+
+// Multi-track audio timeline with a fixed project sample rate.
+//
+// Threading: the editing thread (UI) owns tracks_ and is the only thread
+// that may call the non-const members. renderBlock() and
+// acquireSnapshot() may be called from any thread at any time: they read
+// a published immutable snapshot, never tracks_.
+//
+// Edits made through track(i) directly (setMute, setGain, addClip, ...)
+// are not audible until rebuildSnapshot() publishes them. addTrack,
+// importWav, addClipToTrack, clear and assignTracksFrom publish for you.
 class Timeline {
 public:
+    using SnapshotPin = SnapshotCell<TimelineSnapshot>::Pin;
+
     explicit Timeline(int sampleRate = 48000);
 
     int sampleRate() const noexcept { return sampleRate_; }
@@ -81,23 +106,48 @@ public:
     int addTrack(std::string name = "Track");
 
     // Import a WAV file onto `trackIdx` starting at `startSample` on the
-    // master timeline. Returns true if the WAV loaded; the owned source
-    // buffer is cached on the clip.
+    // master timeline. Returns false if the track or the file is invalid.
     bool importWav(int trackIdx, const std::string& wavPath,
                    std::int64_t startSample, float clipGain = 1.0f);
 
+    // Install a prepared SourceBuffer as a clip on `trackIdx`.
+    bool addClipToTrack(int trackIdx, std::shared_ptr<SourceBuffer> src,
+                        ClipPlacement place, std::string name = "clip");
+
+    // Remove every track and clip.
+    void clear();
+
+    // Replace this timeline's tracks with a copy of `other`'s (audio
+    // sources are shared, not duplicated). Must run on the thread that
+    // edits `other`.
+    void assignTracksFrom(const Timeline& other);
+
+    // Publish the current tracks_ so renderBlock() sees them.
+    void rebuildSnapshot();
+
+    // Pin the published snapshot. Lock-free, allocation-free.
+    SnapshotPin acquireSnapshot() const noexcept { return cell_.pin(); }
+
     // Render `numFrames` of stereo audio starting at absolute timeline
-    // sample `tlStart` into interleaved `outStereo` (size >= 2*numFrames).
-    // Any pre-existing content in `outStereo` is overwritten.
+    // sample `tlStart` into interleaved `outStereo` (size >= 2*numFrames),
+    // overwriting it. Reads one pinned snapshot for the whole block.
     void renderBlock(std::int64_t tlStart, int numFrames,
                      float* outStereo) const noexcept;
 
-    // True if any track is solo-ed (used by renderBlock to gate others).
+    static void renderBlockFrom(const TimelineSnapshot& s,
+                                std::int64_t tlStart, int numFrames,
+                                float* outStereo) noexcept;
+
+    // True if any track in tracks_ is solo-ed (editing thread only).
     bool anyTrackSoloed() const noexcept;
 
+    // Retired snapshots a reader still has pinned (editing thread only).
+    std::size_t retiredSnapshotCount() const noexcept { return cell_.retiredCount(); }
+
 private:
-    int                 sampleRate_;
-    std::vector<Track>  tracks_;
+    int                            sampleRate_;
+    std::vector<Track>             tracks_;
+    SnapshotCell<TimelineSnapshot> cell_;
 };
 
 } // namespace hem

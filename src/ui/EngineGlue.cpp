@@ -1,5 +1,7 @@
 #include "ui/EngineGlue.hpp"
 
+#include <memory>
+
 namespace hem::ui {
 
 EngineGlue::EngineGlue(double sampleRate)
@@ -10,7 +12,60 @@ EngineGlue::EngineGlue(double sampleRate)
     karplus_.setSampleRate(sampleRate);
     bowed_.setSampleRate(sampleRate);
     sub808_.setSampleRate(sampleRate);
-    beatPattern_ = hem::midi::generateCountryTrapPattern();
+    setBeatPattern(hem::midi::generateCountryTrapPattern());
+}
+
+void EngineGlue::publishBeatPattern() {
+    beatCell_.publish(std::make_unique<const hem::midi::BeatPattern>(beatPattern_));
+}
+
+void EngineGlue::setBeatPattern(const hem::midi::BeatPattern& p) {
+    beatPattern_ = p;
+    publishBeatPattern();
+}
+
+EngineGlue::AudioParams EngineGlue::audioSnapshot() const noexcept {
+    AudioParams p;
+    p.masterGain       = masterGain_.load(std::memory_order_relaxed);
+    p.stereoWidth      = stereoWidth_.load(std::memory_order_relaxed);
+    p.trackFader       = trackFader_.load(std::memory_order_relaxed);
+    p.trackMute        = trackMute_.load(std::memory_order_relaxed);
+    p.trackPhaseInvert = trackPhaseInvert_.load(std::memory_order_relaxed);
+    p.physTension      = physTension_.load(std::memory_order_relaxed);
+    p.physBodyRes      = physBodyRes_.load(std::memory_order_relaxed);
+    p.physSubWeight    = physSubWeight_.load(std::memory_order_relaxed);
+    p.physHarmDrive    = physHarmDrive_.load(std::memory_order_relaxed);
+    return p;
+}
+
+void EngineGlue::pullParams(const ParamBus& bus) noexcept {
+    masterGain_.store(bus.get(ParamId::Track_MasterFader), std::memory_order_relaxed);
+    stereoWidth_.store(bus.get(ParamId::Master_StereoWidth), std::memory_order_relaxed);
+    trackFader_.store(bus.get(ParamId::Mixer_ChannelFader), std::memory_order_relaxed);
+    trackMute_.store(bus.get(ParamId::Track_Mute) >= 0.5f, std::memory_order_relaxed);
+    trackPhaseInvert_.store(bus.get(ParamId::Track_PhaseInvert) >= 0.5f,
+                            std::memory_order_relaxed);
+
+    physTension_.store(bus.get(ParamId::Phys_StringTension), std::memory_order_relaxed);
+    physBodyRes_.store(bus.get(ParamId::Phys_BodyResonance), std::memory_order_relaxed);
+    physSubWeight_.store(bus.get(ParamId::Phys_SubWeight), std::memory_order_relaxed);
+    physHarmDrive_.store(bus.get(ParamId::Phys_HarmonicDrive), std::memory_order_relaxed);
+}
+
+void EngineGlue::copyProjectStateFrom(const EngineGlue& other) {
+    timeline_.assignTracksFrom(other.timeline_);
+    setBeatPattern(other.beatPattern_);
+
+    const AudioParams p = other.audioSnapshot();
+    masterGain_.store(p.masterGain, std::memory_order_relaxed);
+    stereoWidth_.store(p.stereoWidth, std::memory_order_relaxed);
+    trackFader_.store(p.trackFader, std::memory_order_relaxed);
+    trackMute_.store(p.trackMute, std::memory_order_relaxed);
+    trackPhaseInvert_.store(p.trackPhaseInvert, std::memory_order_relaxed);
+    physTension_.store(p.physTension, std::memory_order_relaxed);
+    physBodyRes_.store(p.physBodyRes, std::memory_order_relaxed);
+    physSubWeight_.store(p.physSubWeight, std::memory_order_relaxed);
+    physHarmDrive_.store(p.physHarmDrive, std::memory_order_relaxed);
 }
 
 void EngineGlue::sync(ParamBus& bus) {
@@ -24,19 +79,7 @@ void EngineGlue::sync(ParamBus& bus) {
     if (bus.consume(ParamId::TransportRecord))
         transport_.setState(hem::Transport::State::Recording);
 
-    // Mixer snapshot read by audio thread.
-    snap_.masterGain       = bus.get(ParamId::Track_MasterFader);
-    snap_.stereoWidth      = bus.get(ParamId::Master_StereoWidth);
-    snap_.trackFader       = bus.get(ParamId::Mixer_ChannelFader);
-    snap_.trackMute        = bus.get(ParamId::Track_Mute)        >= 0.5f;
-    snap_.trackPhaseInvert = bus.get(ParamId::Track_PhaseInvert) >= 0.5f;
-
-    // Physical modeling params -- stored in the snapshot so trigger()
-    // calls on the audio thread can read them.
-    snap_.physTension   = bus.get(ParamId::Phys_StringTension);
-    snap_.physBodyRes   = bus.get(ParamId::Phys_BodyResonance);
-    snap_.physSubWeight = bus.get(ParamId::Phys_SubWeight);
-    snap_.physHarmDrive = bus.get(ParamId::Phys_HarmonicDrive);
+    pullParams(bus);
 
     // ACE-Step tags: translate on/off chips into the TagSet.
     aceTags_.clear();
