@@ -15,6 +15,8 @@ AudioIo::AudioIo(double sampleRate, std::size_t blockSize,
     : sr_(sampleRate), block_(std::max<std::size_t>(blockSize, 1)),
       glue_(glue), bus_(bus), mode_(mode),
       tlScratch_(block_ * 2, 0.0f),
+      chL_(block_, 0.0f), chR_(block_, 0.0f),
+      clickScratch_(block_, 0.0f), monScratch_(block_, 1.0f),
       capture_(static_cast<int>(sampleRate)) {
     limiter_.prepare(sr_);
     setDeviceLatency(0, 0);
@@ -279,27 +281,42 @@ void AudioIo::renderChunk(const float* inInterleaved, float* outInterleaved,
         const float mg = (master == prevMaster_) ? master : prevMaster_ + dMaster * fi;
         const float mon = (monitor == prevMonitor_) ? monitor : prevMonitor_ + dMon * fi;
 
-        // The metronome is a monitoring aid: it bypasses mixer and master
-        // polarity but goes through the limiter (so it stays in time with
-        // the music) and follows the monitor level.
-        float l = (mono * bL + tlBuf[2 * i    ]) * mg + click;
-        float r = (mono * bR + tlBuf[2 * i + 1]) * mg + click;
+        float l = (mono * bL + tlBuf[2 * i    ]) * mg;
+        float r = (mono * bR + tlBuf[2 * i + 1]) * mg;
 
         const float mid  = 0.5f * (l + r);
         const float side = 0.5f * (l - r) * snap.stereoWidth;
-        l = (mid + side) * fadeGain_;
-        r = (mid - side) * fadeGain_;
+        // Master-bus mix (pre-inserts, pre-limiter) into the chain scratch.
+        chL_[i] = (mid + side) * fadeGain_;
+        chR_[i] = (mid - side) * fadeGain_;
+        // The metronome is a monitoring aid: it bypasses the mixer, the
+        // master inserts and master polarity, but still goes through the
+        // limiter (so it stays in time) and follows the monitor level.
+        clickScratch_[i] = click;
+        monScratch_[i]   = mon;
+    }
 
-        // A NaN or Inf from any source would poison the limiter's
-        // running sums: drop it here.
+    // Master VST3 insert rack (HEM Twin Bus, Step EQ, third-party effects)
+    // over the whole block, in place. Empty / all-bypassed chains cost
+    // nothing. Allocation-free and lock-free on the audio thread.
+    hem::vst::TransportInfo tinfo;
+    tinfo.tempoBpm       = static_cast<double>(bpm);
+    tinfo.samplePosition = renderPos_;
+    tinfo.playing        = rolling;
+    tinfo.recording      = (state == hem::Transport::State::Recording);
+    glue_.masterInserts().process(chL_.data(), chR_.data(),
+                                  static_cast<int>(n), tinfo);
+
+    for (std::size_t i = 0; i < n; ++i) {
+        float l = chL_[i] + clickScratch_[i];
+        float r = chR_[i] + clickScratch_[i];
+        // A NaN or Inf from any source (a misbehaving plugin included)
+        // would poison the limiter's running sums: drop it here.
         if (!std::isfinite(l)) l = 0.0f;
         if (!std::isfinite(r)) r = 0.0f;
         limiter_.processFrame(l, r);
-        l *= mon;
-        r *= mon;
-
-        outInterleaved[2 * i    ] = l;
-        outInterleaved[2 * i + 1] = r;
+        outInterleaved[2 * i    ] = l * monScratch_[i];
+        outInterleaved[2 * i + 1] = r * monScratch_[i];
     }
 
     prevBeatL_  = beatL;

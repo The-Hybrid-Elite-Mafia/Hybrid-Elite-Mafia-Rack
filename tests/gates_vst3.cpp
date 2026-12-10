@@ -8,6 +8,10 @@
 #include "dsp/Yin.hpp"
 #include "fixtures/vst3/HemTestIds.hpp"
 #include "vst/Vst3Host.hpp"
+#include "audio/AudioIo.hpp"
+#include "ui/EngineGlue.hpp"
+#include "ui/ParamBus.hpp"
+#include "midi/PatternForge.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -1071,6 +1075,77 @@ void gate_InsertChainLive(const ScanReport& scan) {
           "alive " + std::to_string(Vst3Plugin::liveInstanceCount() - live0));
 }
 
+// A real VST3 effect loaded into the engine's MASTER insert rack must
+// actually process the master bus -- otherwise "loads a plugin" is theatre.
+void gate_MasterRackInEngine(const ScanReport& scan) {
+    const PluginDescription* gain = scan.findByName(fx::kGainName);
+    if (!gain) { check(false, "VST3 master rack: gain fixture missing"); return; }
+
+    // A quiet 220 Hz sine on one track (0.3) -- well under the limiter, so
+    // the plugin's gain shows through cleanly.
+    auto makeGlue = [&]() {
+        auto g = std::make_unique<hem::ui::EngineGlue>(static_cast<double>(kSr));
+        auto edit = g->editBeatPattern();
+        for (int lane = 0; lane < hem::midi::kDrumLanes; ++lane)
+            for (auto& st : edit->row(static_cast<hem::midi::DrumLane>(lane)).steps) st.on = false;
+        return g;
+    };
+    auto addSine = [&](hem::ui::EngineGlue& g) {
+        auto src = std::make_shared<hem::SourceBuffer>();
+        src->sampleRate = kSr; src->numChannels = 1;
+        src->channels.assign(1, std::vector<float>(static_cast<std::size_t>(kSr), 0.0f));
+        for (int i = 0; i < kSr; ++i)
+            src->channels[0][static_cast<std::size_t>(i)] = static_cast<float>(
+                0.3 * std::sin(2.0 * 3.14159265358979 * 220.0 * i / kSr));
+        hem::ClipPlacement pl; pl.lengthSamples = kSr;
+        g.timeline().addClipToTrack(g.timeline().addTrack("S"), src, pl);
+    };
+
+    auto peakOf = [&](hem::ui::EngineGlue& g) {
+        hem::ui::ParamBus bus;
+        hem::audio::AudioIo io(kSr, 512, g, bus);
+        g.transport().setState(hem::Transport::State::Stopped);
+        g.transport().setPositionSamples(0);
+        bus.fire(hem::ui::ParamId::TransportPlay);
+        g.sync(bus);
+        std::vector<float> out(static_cast<std::size_t>(kSr) * 2);
+        io.process(nullptr, out.data(), kSr);
+        float p = 0.0f;
+        for (std::size_t i = 2 * 5000; i < out.size(); ++i) p = std::max(p, std::fabs(out[i]));
+        return p;
+    };
+
+    // No plugin: the dry peak.
+    auto dry = makeGlue(); addSine(*dry);
+    const float dryPeak = peakOf(*dry);
+
+    // Gain fixture in master slot 1 at the default 0.25 => 0.5x.
+    auto wet = makeGlue(); addSine(*wet);
+    std::string err;
+    const bool loaded = wet->masterInserts().load(0, gain->modulePath, gain->classUid, err);
+    const float halfPeak = peakOf(*wet);
+
+    // Push the same plugin's gain to 0.5 => 1.0x (unity): back to dry.
+    if (auto* p = wet->masterInserts().plugin(0)) p->setParameter(fx::kGainParam, 0.5);
+    const float unityPeak = peakOf(*wet);
+
+    check(loaded && dryPeak > 0.2f &&
+          std::fabs(halfPeak / dryPeak - 0.5f) < 0.02f,
+          "VST3 master rack: a real plugin in the master inserts halves the engine output at 0.5x",
+          "dry=" + std::to_string(dryPeak) + " wet=" + std::to_string(halfPeak));
+    check(std::fabs(unityPeak / dryPeak - 1.0f) < 0.02f,
+          "VST3 master rack: turning the plugin's gain to unity restores the dry level",
+          "unity=" + std::to_string(unityPeak) + " dry=" + std::to_string(dryPeak));
+
+    // Bypassing the slot is bit-for-bit the dry mix again.
+    wet->masterInserts().setBypassed(0, true);
+    if (auto* p = wet->masterInserts().plugin(0)) p->setParameter(fx::kGainParam, 0.25);
+    const float bypPeak = peakOf(*wet);
+    check(std::fabs(bypPeak / dryPeak - 1.0f) < 0.02f,
+          "VST3 master rack: bypassing the master slot returns the dry mix",
+          "bypassed=" + std::to_string(bypPeak) + " dry=" + std::to_string(dryPeak));
+}
+
 } // namespace
 
 void runVst3Gates() {
@@ -1083,6 +1158,7 @@ void runVst3Gates() {
     gate_RealtimeSafety(scan);
     gate_InsertChain(scan);
     gate_InsertChainLive(scan);
+    gate_MasterRackInEngine(scan);
 }
 
 } // namespace hem::test

@@ -16,6 +16,9 @@ EngineGlue::EngineGlue(double sampleRate)
     bowed_.setSampleRate(sampleRate);
     sub808_.setSampleRate(sampleRate);
     setBeatPattern(hem::midi::generateCountryTrapPattern());
+
+    std::string err;
+    masterInserts_.setProcessSetup({sampleRate, 512, false}, err);
 }
 
 void EngineGlue::publishBeatPattern() {

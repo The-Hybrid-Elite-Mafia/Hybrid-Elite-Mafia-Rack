@@ -9,6 +9,7 @@
 #include "instruments/Sampler.hpp"
 #include "dsp/PhysicalModels.hpp"
 #include "ai/AceStepTags.hpp"
+#include "vst/InsertChain.hpp"
 
 #include <array>
 #include <atomic>
@@ -57,6 +58,12 @@ public:
     hem::dsp::BowedString&       bowed()           noexcept { return bowed_; }
     hem::dsp::Sub808&            sub808()          noexcept { return sub808_; }
     hem::ai::TagSet&             aceTags()         noexcept { return aceTags_; }
+    // Master-bus VST3 insert rack (6 slots): HEM Twin Bus, HEM Step EQ
+    // 5500, third-party effects. Edited on the UI thread; the audio thread
+    // runs it through masterInserts().process(). Live monitoring only --
+    // an offline bounce builds its own glue and does not borrow these
+    // plugin instances (they are not safe to run from two threads).
+    hem::vst::InsertChain&       masterInserts()   noexcept { return masterInserts_; }
     hem::Timeline&               timeline()        noexcept { return timeline_; }
     const hem::Timeline&         timeline()  const noexcept { return timeline_; }
 
@@ -140,6 +147,7 @@ private:
     std::atomic<float> physBodyRes_{0.5f};
     std::atomic<float> physSubWeight_{0.7f};
     std::atomic<float> physHarmDrive_{0.3f};
+    hem::vst::InsertChain masterInserts_;
 };
 
 } // namespace hem::ui

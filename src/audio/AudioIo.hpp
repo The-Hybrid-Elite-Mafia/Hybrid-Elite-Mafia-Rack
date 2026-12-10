@@ -100,6 +100,9 @@ private:
 
     // Timeline mix for the current block; sized once in the constructor.
     std::vector<float>     tlScratch_;
+    // De-interleaved master-bus scratch for the insert rack, plus the
+    // per-sample click and monitor gain held across the chain. Sized once.
+    std::vector<float>     chL_, chR_, clickScratch_, monScratch_;
 
     // Mixer gains: the value reached at the end of the previous chunk, so
     // each chunk ramps from there to the new target (no zipper noise).
