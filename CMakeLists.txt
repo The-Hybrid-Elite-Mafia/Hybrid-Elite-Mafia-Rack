@@ -71,6 +71,7 @@ add_library(hem_core STATIC
     src/dsp/AudioToMidi.cpp
     src/dsp/AudioToMidiJob.cpp
     src/dsp/PhysicalModels.cpp
+    src/dsp/KeyboardSynth.cpp
     src/dsp/Limiter.cpp
 
     src/midi/MidiFile.cpp

@@ -25,8 +25,10 @@ void KarplusStrong::reserveLines() {
 }
 
 void KarplusStrong::pluck(float pitchHz, float brightness, float pickPosition, float tension,
-                          float velocity) noexcept {
-    velocity = std::clamp(velocity, 0.0f, 1.0f);
+                          float velocity, float exciterType, float fretBuzz) noexcept {
+    velocity    = std::clamp(velocity, 0.0f, 1.0f);
+    exciterType = std::clamp(exciterType, 0.0f, 1.0f);
+    fretBuzz_   = std::clamp(fretBuzz, 0.0f, 1.0f);
     pitchHz = std::max(pitchHz, kMinPitchHz);
     tension = std::clamp(tension, 0.01f, kMaxTension);
     const double period = sampleRate_ / static_cast<double>(pitchHz) * static_cast<double>(tension);
@@ -34,14 +36,21 @@ void KarplusStrong::pluck(float pitchHz, float brightness, float pickPosition, f
         static_cast<std::size_t>(std::round(period)), 4, line_.capacity());
     line_.assign(len, 0.0f);
 
-    // Pick-position comb excitation: noise minus a delayed copy of itself.
+    // Exciter: blend the seed from white noise (exciterType 0) toward a
+    // single-sample impulse (exciterType 1). Noise gives a struck/breathy
+    // attack; the impulse gives a sharp, hollow pick.
     std::mt19937 rng(0xC0FFEEu + static_cast<std::uint32_t>(len));
     std::uniform_real_distribution<float> dist(-1.0f, 1.0f);
     const std::size_t pickOffset =
         std::max<std::size_t>(1, static_cast<std::size_t>(
             static_cast<double>(pickPosition) * static_cast<double>(len)));
     seed_.resize(len);
-    for (auto& s : seed_) s = dist(rng);
+    for (std::size_t i = 0; i < len; ++i) {
+        const float noise   = dist(rng);
+        const float impulse = (i == 0) ? 1.0f : 0.0f;
+        seed_[i] = (1.0f - exciterType) * noise + exciterType * impulse;
+    }
+    // Pick-position comb: the seed minus a delayed copy of itself.
     for (std::size_t i = 0; i < len; ++i) {
         const std::size_t j = (i + pickOffset) % len;
         line_[i] = 0.5f * (seed_[i] - seed_[j]) * velocity;
@@ -57,7 +66,14 @@ float KarplusStrong::process() noexcept {
     if (!active_ || line_.empty()) return 0.0f;
     const std::size_t a = writeIdx_;
     const std::size_t b = (writeIdx_ + 1) % line_.size();
-    const float out = line_[a];
+    float out = line_[a];
+    // Fret buzz: a non-linear reflection that adds odd harmonics as the
+    // string slaps the fret. At fretBuzz_ == 0 the output is bit-identical
+    // to the plain string.
+    if (fretBuzz_ > 0.0f) {
+        const float driven = std::tanh(out * (1.0f + 6.0f * fretBuzz_));
+        out = (1.0f - fretBuzz_) * out + fretBuzz_ * driven;
+    }
     const float next = damping_ * 0.5f * (line_[a] + line_[b]);
     line_[a] = next;
     writeIdx_ = b;

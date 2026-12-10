@@ -8,6 +8,7 @@
 #include "instruments/OneNoteForger.hpp"
 #include "instruments/Sampler.hpp"
 #include "dsp/PhysicalModels.hpp"
+#include "dsp/KeyboardSynth.hpp"
 #include "ai/AceStepTags.hpp"
 #include "vst/InsertChain.hpp"
 
@@ -57,6 +58,12 @@ public:
     hem::dsp::KarplusStrong&     karplus()         noexcept { return karplus_; }
     hem::dsp::BowedString&       bowed()           noexcept { return bowed_; }
     hem::dsp::Sub808&            sub808()          noexcept { return sub808_; }
+    // Instrument Forge keyboard synth. The UI thread pushes key presses via
+    // sync(); the audio thread calls applyPendingNotes() once per block to
+    // drain them and refresh the knob values, then process() per sample.
+    hem::dsp::KeyboardSynth&     keyboardSynth()   noexcept { return kbSynth_; }
+    void applyPendingNotes() noexcept;
+    hem::dsp::ForgeParams forgeParams() const noexcept;
     hem::ai::TagSet&             aceTags()         noexcept { return aceTags_; }
     // Master-bus VST3 insert rack (6 slots): HEM Twin Bus, HEM Step EQ
     // 5500, third-party effects. Edited on the UI thread; the audio thread
@@ -118,6 +125,7 @@ public:
 
 private:
     void publishBeatPattern();
+    void syncKeyboard(ParamBus& bus);
 
     double                       sr_;
     hem::Transport               transport_;
@@ -147,7 +155,24 @@ private:
     std::atomic<float> physBodyRes_{0.5f};
     std::atomic<float> physSubWeight_{0.7f};
     std::atomic<float> physHarmDrive_{0.3f};
+    // The eight Instrument Forge knobs that D4 wires, plus the mode radio.
+    std::atomic<float> physPick_{0.5f};
+    std::atomic<float> physPitchEnv_{0.5f};
+    std::atomic<float> physExciter_{0.0f};
+    std::atomic<float> physFretBuzz_{0.0f};
+    std::atomic<float> physSubSat_{0.0f};
+    std::atomic<float> physGlide_{0.0f};
+    std::atomic<float> physWoodDamp_{0.5f};
+    std::atomic<int>   physMode_{0};
     hem::vst::InsertChain masterInserts_;
+
+    // Instrument Forge keyboard. kbSynth_ is driven only by the audio
+    // thread; noteQ_ carries key edges from the UI thread. kbHeld_ and
+    // octaveShift_ are UI-thread state used by sync() to find those edges.
+    hem::dsp::KeyboardSynth   kbSynth_;
+    hem::dsp::NoteEventQueue  noteQ_;
+    std::array<bool, 128>     kbHeld_{};
+    int                       octaveShift_ = 0;
 };
 
 } // namespace hem::ui

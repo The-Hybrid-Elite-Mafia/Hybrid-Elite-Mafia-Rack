@@ -29,9 +29,14 @@ public:
     // delay-line length. Real-time safe: reuses storage sized by
     // setSampleRate().
     // `velocity` (0..1) scales the pluck's loudness; the timbral args are
-    // unchanged by it.
+    // unchanged by it. `exciterType` in [0..1] blends the seed from white
+    // noise (0) toward a single impulse (1); `fretBuzz` in [0..1] adds a
+    // non-linear buzz stage in the string loop. Both default to the values
+    // that reproduce the original noise-seeded, buzz-free string, so the
+    // beat engine's banjo keeps its exact timbre.
     void pluck(float pitchHz, float brightness = 0.5f, float pickPosition = 0.5f,
-               float tension = 1.0f, float velocity = 1.0f) noexcept;
+               float tension = 1.0f, float velocity = 1.0f,
+               float exciterType = 0.0f, float fretBuzz = 0.0f) noexcept;
 
     bool  active() const noexcept { return active_; }
     float process() noexcept;
@@ -45,6 +50,7 @@ private:
     std::vector<float> seed_{};      // pluck() noise scratch
     std::size_t        writeIdx_     = 0;
     float              damping_      = 0.5f;
+    float              fretBuzz_     = 0.0f;
     int                silentRun_    = 0;
     bool               active_       = false;
 };
@@ -106,6 +112,10 @@ public:
     // Trigger an 808 note at `pitchHz` with sub weight (0..1) and drive (0..1).
     void trigger(float pitchHz, float subWeight = 0.8f, float drive = 0.3f,
                  float pitchEnvAmount = 0.5f, float velocity = 1.0f) noexcept;
+
+    // Retune a sounding note without re-triggering it: lets a caller slew
+    // the pitch for portamento/glide. Real-time safe.
+    void setPitch(float pitchHz) noexcept { pitchHz_ = (pitchHz > 20.0f) ? pitchHz : 20.0f; }
 
     bool  active() const noexcept { return active_; }
     float process() noexcept;

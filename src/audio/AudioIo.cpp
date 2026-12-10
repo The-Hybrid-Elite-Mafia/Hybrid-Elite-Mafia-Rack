@@ -187,6 +187,12 @@ void AudioIo::renderChunk(const float* inInterleaved, float* outInterleaved,
     }
     fadeStep_ = static_cast<float>(1.0 / std::max(1.0, sr_ * kFadeSeconds));
 
+    // Instrument Forge keyboard: drain this chunk's key edges and refresh
+    // the knob values. Done before the idle check so a note played while
+    // the transport is stopped still sounds.
+    glue_.applyPendingNotes();
+    const bool kbActive = glue_.keyboardSynth().anyActive();
+
     if (mode_ == Mode::Live) {
         const bool recording = (state == hem::Transport::State::Recording);
         capture_.setArmed(recording && bus_.firstArmedTrack() >= 0);
@@ -194,8 +200,9 @@ void AudioIo::renderChunk(const float* inInterleaved, float* outInterleaved,
             capture_.pushInput(inInterleaved, n, inputChannels_, renderPos_);
     }
 
-    // Stopped or paused and the fade-out has finished: silence, no DSP.
-    if (!rolling && fadeGain_ <= 0.0f) {
+    // Stopped or paused and the fade-out has finished: silence, no DSP --
+    // unless the keyboard is still ringing, which must keep sounding.
+    if (!rolling && fadeGain_ <= 0.0f && !kbActive) {
         if (wasRolling_) stopVoices();
         wasRolling_ = false;
         std::fill(outInterleaved, outInterleaved + 2 * n, 0.0f);
@@ -343,9 +350,13 @@ void AudioIo::renderChunk(const float* inInterleaved, float* outInterleaved,
 
         const float mid  = 0.5f * (l + r);
         const float side = 0.5f * (l - r) * snap.stereoWidth;
+        // Instrument Forge keyboard: centre, through master gain/polarity,
+        // but NOT through the beat's play/stop fade -- a live note you press
+        // should sound whether or not the transport is rolling.
+        const float kb = glue_.keyboardSynth().process() * mg;
         // Master-bus mix (pre-inserts, pre-limiter) into the chain scratch.
-        chL_[i] = (mid + side) * fadeGain_;
-        chR_[i] = (mid - side) * fadeGain_;
+        chL_[i] = (mid + side) * fadeGain_ + kb;
+        chR_[i] = (mid - side) * fadeGain_ + kb;
         // The metronome is a monitoring aid: it bypasses the mixer, the
         // master inserts and master polarity, but still goes through the
         // limiter (so it stays in time) and follows the monitor level.

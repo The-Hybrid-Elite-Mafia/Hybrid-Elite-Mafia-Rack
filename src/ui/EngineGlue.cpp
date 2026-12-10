@@ -3,9 +3,30 @@
 #include "core/DbHelpers.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 #include <memory>
 
 namespace hem::ui {
+
+namespace {
+// Snap a MIDI note to the nearest degree of the D natural-minor scale
+// (D E F G A Bb C). Stays in the closest octave to the original note.
+int quantizeToDMinor(int note) noexcept {
+    static constexpr int pcs[7] = {2, 4, 5, 7, 9, 10, 0};  // relative to C
+    const int pc = ((note % 12) + 12) % 12;
+    int best = pc, bestDist = 99;
+    for (int k : pcs) {
+        int d = std::abs(pc - k);
+        d = std::min(d, 12 - d);
+        if (d < bestDist) { bestDist = d; best = k; }
+    }
+    const int cand = note - pc + best;
+    int result = cand;
+    for (int c : {cand - 12, cand, cand + 12})
+        if (std::abs(c - note) < std::abs(result - note)) result = c;
+    return result;
+}
+} // namespace
 
 EngineGlue::EngineGlue(double sampleRate)
     : sr_(sampleRate),
@@ -15,6 +36,7 @@ EngineGlue::EngineGlue(double sampleRate)
     karplus_.setSampleRate(sampleRate);
     bowed_.setSampleRate(sampleRate);
     sub808_.setSampleRate(sampleRate);
+    kbSynth_.setSampleRate(sampleRate);
     setBeatPattern(hem::midi::generateCountryTrapPattern());
 
     std::string err;
@@ -83,6 +105,41 @@ void EngineGlue::pullParams(const ParamBus& bus) noexcept {
     physBodyRes_.store(bus.get(ParamId::Phys_BodyResonance), std::memory_order_relaxed);
     physSubWeight_.store(bus.get(ParamId::Phys_SubWeight), std::memory_order_relaxed);
     physHarmDrive_.store(bus.get(ParamId::Phys_HarmonicDrive), std::memory_order_relaxed);
+    physPick_.store(bus.get(ParamId::Phys_PickPosition), std::memory_order_relaxed);
+    physPitchEnv_.store(bus.get(ParamId::Phys_PitchEnvelope), std::memory_order_relaxed);
+    physExciter_.store(bus.get(ParamId::Phys_ExciterType), std::memory_order_relaxed);
+    physFretBuzz_.store(bus.get(ParamId::Phys_FretBuzz), std::memory_order_relaxed);
+    physSubSat_.store(bus.get(ParamId::Phys_SubSaturation), std::memory_order_relaxed);
+    physGlide_.store(bus.get(ParamId::Phys_GlideTime), std::memory_order_relaxed);
+    physWoodDamp_.store(bus.get(ParamId::Phys_WoodDamping), std::memory_order_relaxed);
+    physMode_.store(static_cast<int>(std::lround(bus.get(ParamId::Phys_Mode))),
+                    std::memory_order_relaxed);
+}
+
+hem::dsp::ForgeParams EngineGlue::forgeParams() const noexcept {
+    hem::dsp::ForgeParams p;
+    p.stringTension = physTension_.load(std::memory_order_relaxed);
+    p.pickPosition  = physPick_.load(std::memory_order_relaxed);
+    p.bodyResonance = physBodyRes_.load(std::memory_order_relaxed);
+    p.subWeight     = physSubWeight_.load(std::memory_order_relaxed);
+    p.harmonicDrive = physHarmDrive_.load(std::memory_order_relaxed);
+    p.pitchEnvelope = physPitchEnv_.load(std::memory_order_relaxed);
+    p.exciterType   = physExciter_.load(std::memory_order_relaxed);
+    p.fretBuzz      = physFretBuzz_.load(std::memory_order_relaxed);
+    p.subSaturation = physSubSat_.load(std::memory_order_relaxed);
+    p.glideTime     = physGlide_.load(std::memory_order_relaxed);
+    p.woodDamping   = physWoodDamp_.load(std::memory_order_relaxed);
+    p.mode          = std::clamp(physMode_.load(std::memory_order_relaxed), 0, 2);
+    return p;
+}
+
+void EngineGlue::applyPendingNotes() noexcept {
+    kbSynth_.setParams(forgeParams());
+    hem::dsp::NoteEventQueue::Event e;
+    while (noteQ_.pop(e)) {
+        if (e.on) kbSynth_.noteOn(e.note, e.velocity);
+        else      kbSynth_.noteOff(e.note);
+    }
 }
 
 void EngineGlue::copyProjectStateFrom(const EngineGlue& other) {
@@ -108,6 +165,14 @@ void EngineGlue::copyProjectStateFrom(const EngineGlue& other) {
     physBodyRes_.store(p.physBodyRes, std::memory_order_relaxed);
     physSubWeight_.store(p.physSubWeight, std::memory_order_relaxed);
     physHarmDrive_.store(p.physHarmDrive, std::memory_order_relaxed);
+    physPick_.store(other.physPick_.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    physPitchEnv_.store(other.physPitchEnv_.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    physExciter_.store(other.physExciter_.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    physFretBuzz_.store(other.physFretBuzz_.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    physSubSat_.store(other.physSubSat_.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    physGlide_.store(other.physGlide_.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    physWoodDamp_.store(other.physWoodDamp_.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    physMode_.store(other.physMode_.load(std::memory_order_relaxed), std::memory_order_relaxed);
 }
 
 void EngineGlue::setStripSolo(int s, bool on) noexcept {
@@ -152,6 +217,47 @@ void EngineGlue::sync(ParamBus& bus) {
     if (bus.consume(ParamId::Ace_PresetCountryTrap))     aceTags_.loadPresetCountryTrap();
     if (bus.consume(ParamId::Ace_PresetInstrumentalOnly)) aceTags_.loadPresetInstrumentalOnly();
     if (bus.consume(ParamId::Ace_ClearTags))              aceTags_.clear();
+
+    syncKeyboard(bus);
+}
+
+void EngineGlue::syncKeyboard(ParamBus& bus) {
+    // Octave buttons are momentary: each press shifts the whole keyboard.
+    if (bus.consume(ParamId::Keyboard_OctaveMinus))
+        octaveShift_ = std::max(-3, octaveShift_ - 1);
+    if (bus.consume(ParamId::Keyboard_OctavePlus))
+        octaveShift_ = std::min( 3, octaveShift_ + 1);
+
+    const bool  chord     = bus.get(ParamId::Keyboard_ChordMode) >= 0.5f;
+    const bool  scaleLock = bus.get(ParamId::Keyboard_ScaleLock) >= 0.5f;
+    const float modWheel  = std::clamp(bus.get(ParamId::Keyboard_Modulation), 0.0f, 1.0f);
+    const float velocity  = 0.55f + 0.45f * modWheel;   // mod wheel adds drive
+
+    auto emit = [&](int base, bool on) {
+        const float v = on ? velocity : 0.0f;
+        auto push1 = [&](int note) {
+            note = std::clamp(note, 0, 127);
+            noteQ_.push({static_cast<std::int16_t>(note), v, on});
+        };
+        push1(base);
+        if (chord) {
+            // Stacked minor triad; snapped back to the scale when locked.
+            int third = base + 3, fifth = base + 7;
+            if (scaleLock) { third = quantizeToDMinor(third); fifth = quantizeToDMinor(fifth); }
+            push1(third);
+            push1(fifth);
+        }
+    };
+
+    for (int note = kKeyboardLowNote; note <= kKeyboardHighNote; ++note) {
+        const bool down = bus.get(keyboardKeyParam(note)) >= 0.5f;
+        bool& was = kbHeld_[static_cast<std::size_t>(note)];
+        if (down == was) continue;
+        was = down;
+        int base = std::clamp(note + 12 * octaveShift_, 0, 127);
+        if (scaleLock) base = quantizeToDMinor(base);
+        emit(base, down);
+    }
 }
 
 } // namespace hem::ui

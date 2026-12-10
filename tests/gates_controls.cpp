@@ -667,6 +667,315 @@ void gate_Beat_GrooveControls() {
           "Beat Humanize: changes the feel but is reproducible (identical across renders)");
 }
 
+// ---------------------------------------------------------------------------
+// Instrument Forge: the keyboard plays notes and every physical-model knob
+// changes the sound. Measured on real rendered audio, one check per control.
+// ---------------------------------------------------------------------------
+
+double forgeMidiHz(int note) {
+    return 440.0 * std::pow(2.0, static_cast<double>(note - 69) / 12.0);
+}
+
+// Crude spectral tilt: derivative energy over signal energy. Higher = brighter.
+double brightnessOf(const std::vector<float>& v) {
+    double num = 0.0, den = 0.0; float prev = 0.0f;
+    for (std::size_t f = 0; f < v.size() / 2; ++f) {
+        const float s = v[2 * f];
+        num += static_cast<double>(s - prev) * static_cast<double>(s - prev);
+        den += static_cast<double>(s) * static_cast<double>(s);
+        prev = s;
+    }
+    return den > 1e-12 ? std::sqrt(num / den) : 0.0;
+}
+
+double rmsOf(const std::vector<float>& v) {
+    double s = 0.0; const std::size_t frames = v.size() / 2;
+    for (std::size_t f = 0; f < frames; ++f)
+        s += static_cast<double>(v[2 * f]) * static_cast<double>(v[2 * f]);
+    return frames ? std::sqrt(s / static_cast<double>(frames)) : 0.0;
+}
+
+// Fundamental via sub-sample-interpolated positive-going zero crossings on
+// the left channel, averaged over a window. Accurate to a fraction of a Hz
+// on the clean near-sine tones these gates drive. fmin/fmax clamp noise: a
+// result outside the band is treated as "no reading".
+double acPitch(const std::vector<float>& v, double sr, std::size_t startF,
+               std::size_t frames, double fmin, double fmax) {
+    const std::size_t N = v.size() / 2;
+    const std::size_t end = std::min(N, startF + frames);
+    double firstX = -1.0, lastX = -1.0; int count = 0;
+    for (std::size_t f = startF; f + 1 < end; ++f) {
+        const float a = v[2 * f], b = v[2 * (f + 1)];
+        if (a <= 0.0f && b > 0.0f) {
+            const double frac = (a == b) ? 0.0 : static_cast<double>(-a) / static_cast<double>(b - a);
+            const double x = static_cast<double>(f) + frac;
+            if (firstX < 0.0) firstX = x;
+            lastX = x; ++count;
+        }
+    }
+    if (count < 2 || lastX <= firstX) return 0.0;
+    const double f0 = sr * static_cast<double>(count - 1) / (lastX - firstX);
+    return (f0 >= fmin && f0 <= fmax) ? f0 : 0.0;
+}
+
+// Fundamental via positive-going zero crossings on the left channel, over a
+// window. Used where only a clear change (not sub-Hz accuracy) matters.
+double freqWindow(const std::vector<float>& v, double sr, std::size_t startF, std::size_t frames) {
+    const std::size_t N = v.size() / 2;
+    const std::size_t end = std::min(N, startF + frames);
+    int cross = 0; std::size_t first = 0, last = 0; float prev = 0.0f;
+    for (std::size_t f = startF; f < end; ++f) {
+        const float s = v[2 * f];
+        if (prev <= 0.0f && s > 0.0f) { if (cross == 0) first = f; last = f; ++cross; }
+        prev = s;
+    }
+    if (cross < 2 || last == first) return 0.0;
+    return sr * static_cast<double>(cross - 1) / static_cast<double>(last - first);
+}
+
+// Drives the Instrument Forge keyboard the way the UI does: set knobs, press
+// or release keys, render. Transport stays stopped -- a pressed key sounds
+// anyway. The beat pattern is cleared so only the keyboard is heard.
+struct KeyRig {
+    ParamBus            bus;
+    hem::ui::EngineGlue glue{48000.0};
+    hem::audio::AudioIo io{48000.0, 512, glue, bus};
+
+    KeyRig() {
+        auto edit = glue.editBeatPattern();
+        for (int lane = 0; lane < hem::midi::kDrumLanes; ++lane)
+            for (auto& st : edit->row(static_cast<hem::midi::DrumLane>(lane)).steps)
+                st.on = false;
+    }
+    void setKnob(ParamId p, float v) { bus.set(p, v); }
+    void setMode(int mode) { bus.set(ParamId::Phys_Mode, static_cast<float>(mode)); }
+    void key(int note, bool on) { bus.set(keyboardKeyParam(note), on ? 1.0f : 0.0f); }
+    void fire(ParamId p) { bus.fire(p); }
+    std::vector<float> render(std::size_t frames) {
+        glue.sync(bus);
+        std::vector<float> out(frames * 2);
+        io.process(nullptr, out.data(), frames);
+        return out;
+    }
+};
+
+void gate_Forge_Keyboard() {
+    const double sr = 48000.0;
+    // A clean 808 sine (no drive, no pitch envelope) so pitch is exact.
+    // A gentle 808 with a neutral body setting is a near-pure sine, so the
+    // fundamental is unambiguous to the pitch meter.
+    auto playNote = [&](int note, auto setup) {
+        KeyRig rig;
+        rig.setMode(2);
+        rig.setKnob(ParamId::Phys_SubWeight, 0.3f);
+        rig.setKnob(ParamId::Phys_HarmonicDrive, 0.0f);
+        rig.setKnob(ParamId::Phys_PitchEnvelope, 0.0f);
+        rig.setKnob(ParamId::Phys_SubSaturation, 0.0f);
+        rig.setKnob(ParamId::Phys_BodyResonance, 0.0f);
+        rig.setKnob(ParamId::Phys_WoodDamping, 1.0f);
+        rig.setKnob(ParamId::Phys_GlideTime, 0.0f);
+        rig.setKnob(ParamId::Keyboard_Modulation, 0.0f);
+        setup(rig);
+        rig.key(note, true);
+        return rig.render(static_cast<std::size_t>(sr * 0.4));
+    };
+
+    // A key with nothing pressed is silent; pressing D4 sounds at 293.66 Hz.
+    const auto d4 = playNote(62, [](KeyRig&){});
+    const double fD4 = acPitch(d4, sr, 800, 4800, 80.0, 800.0);
+    check(rmsOf(d4) > 0.01 && std::fabs(fD4 - forgeMidiHz(62)) < 2.0,
+          "Keyboard: pressing D4 plays a note at its pitch (~293.7 Hz)",
+          "rms=" + fmt(static_cast<float>(rmsOf(d4))) + " f=" + fmt(static_cast<float>(fD4)));
+
+    // Octave + shifts the whole keyboard up 12 semitones: note 50 -> ~note 62.
+    const auto lo  = playNote(50, [](KeyRig&){});
+    const auto hi  = playNote(50, [](KeyRig& r){ r.fire(ParamId::Keyboard_OctavePlus); });
+    const double fLo = acPitch(lo, sr, 800, 4800, 80.0, 800.0);
+    const double fHi = acPitch(hi, sr, 800, 4800, 80.0, 800.0);
+    check(fLo > 1.0 && fHi / fLo > 1.95 && fHi / fLo < 2.05,
+          "Keyboard: Octave + raises the played note exactly one octave",
+          "lo=" + fmt(static_cast<float>(fLo)) + " hi=" + fmt(static_cast<float>(fHi)));
+
+    // Scale Lock snaps an off-scale key (C#4, note 61) onto the D-minor grid
+    // -> D4 (62), not the C#4 it would otherwise play.
+    const auto snapped = playNote(61, [](KeyRig& r){ r.setKnob(ParamId::Keyboard_ScaleLock, 1.0f); });
+    const double fSnap = acPitch(snapped, sr, 800, 4800, 80.0, 800.0);
+    check(std::fabs(fSnap - forgeMidiHz(62)) < 3.0 && std::fabs(fSnap - forgeMidiHz(61)) > 8.0,
+          "Keyboard: Scale Lock snaps C#4 to the nearest D-minor degree (D4)",
+          "f=" + fmt(static_cast<float>(fSnap)));
+
+    // Chord mode: one key press sounds a stacked triad, louder and richer
+    // than the single note.
+    const auto single = playNote(62, [](KeyRig&){});
+    const auto chord  = playNote(62, [](KeyRig& r){ r.setKnob(ParamId::Keyboard_ChordMode, 1.0f); });
+    check(rmsOf(chord) > rmsOf(single) * 1.3 && chord != single,
+          "Keyboard: Chord mode turns one key into a triad",
+          "single rms=" + fmt(static_cast<float>(rmsOf(single))) +
+          " chord rms=" + fmt(static_cast<float>(rmsOf(chord))));
+}
+
+void gate_Forge_Mode() {
+    const double sr = 48000.0;
+    auto playMode = [&](int mode) {
+        KeyRig rig; rig.setMode(mode);
+        rig.key(57, true);                 // A3
+        return rig.render(static_cast<std::size_t>(sr * 0.3));
+    };
+    const auto pluck = playMode(0);
+    const auto bow   = playMode(1);
+    const auto sub   = playMode(2);
+    const double bp = brightnessOf(pluck), bs = brightnessOf(sub);
+    check(rmsOf(pluck) > 0.005 && rmsOf(bow) > 0.005 && rmsOf(sub) > 0.005,
+          "Forge Mode: all three models (plucked, bowed, 808) make sound",
+          "rms pluck=" + fmt(static_cast<float>(rmsOf(pluck))) +
+          " bow=" + fmt(static_cast<float>(rmsOf(bow))) +
+          " sub=" + fmt(static_cast<float>(rmsOf(sub))));
+    // The 808 sub is far darker than the plucked string; the three timbres
+    // are distinct.
+    check(bp > bs * 1.5 && pluck != bow && bow != sub,
+          "Forge Mode: the mode buttons pick genuinely different voices",
+          "bright pluck=" + fmt(static_cast<float>(bp)) + " sub=" + fmt(static_cast<float>(bs)));
+}
+
+void gate_Forge_PluckKnobs() {
+    const double sr = 48000.0;
+    auto play = [&](auto setup) {
+        KeyRig rig; rig.setMode(0);            // plucked string
+        setup(rig);
+        rig.key(57, true);                     // A3
+        return rig.render(static_cast<std::size_t>(sr * 0.3));
+    };
+    auto differ = [](const std::vector<float>& a, const std::vector<float>& b) {
+        double d = 0.0; for (std::size_t i = 0; i < a.size(); ++i)
+            d += static_cast<double>(a[i] - b[i]) * static_cast<double>(a[i] - b[i]);
+        return std::sqrt(d / static_cast<double>(a.size()));
+    };
+
+    // Pick position: moving the pick comb changes the harmonic balance.
+    const auto pkA = play([](KeyRig& r){ r.setKnob(ParamId::Phys_PickPosition, 0.1f); });
+    const auto pkB = play([](KeyRig& r){ r.setKnob(ParamId::Phys_PickPosition, 0.9f); });
+    check(rmsOf(pkA) > 0.002 && differ(pkA, pkB) > 1e-3,
+          "Forge Pick Position: changes the string's harmonic content",
+          "rmsdiff=" + fmt(static_cast<float>(differ(pkA, pkB))));
+
+    // Exciter type: noise seed vs impulse seed -- different attack spectrum.
+    const auto exN = play([](KeyRig& r){ r.setKnob(ParamId::Phys_ExciterType, 0.0f); });
+    const auto exI = play([](KeyRig& r){ r.setKnob(ParamId::Phys_ExciterType, 1.0f); });
+    check(differ(exN, exI) > 1e-3 && std::fabs(brightnessOf(exN) - brightnessOf(exI)) > 1e-3,
+          "Forge Exciter Type: blends the seed from noise to impulse",
+          "nBright=" + fmt(static_cast<float>(brightnessOf(exN))) +
+          " iBright=" + fmt(static_cast<float>(brightnessOf(exI))));
+
+    // Fret buzz: the non-linear slap stage reshapes the string's waveform.
+    const auto bzOff = play([](KeyRig& r){ r.setKnob(ParamId::Phys_FretBuzz, 0.0f); });
+    const auto bzOn  = play([](KeyRig& r){ r.setKnob(ParamId::Phys_FretBuzz, 1.0f); });
+    check(rmsOf(bzOff) > 0.002 && differ(bzOff, bzOn) > 1e-3,
+          "Forge Fret Buzz: the non-linear slap stage changes the string sound",
+          "rmsdiff=" + fmt(static_cast<float>(differ(bzOff, bzOn))));
+
+    // Body resonance: the resonator's centre frequency reshapes the tone.
+    const auto brLo = play([](KeyRig& r){ r.setKnob(ParamId::Phys_BodyResonance, 0.1f); });
+    const auto brHi = play([](KeyRig& r){ r.setKnob(ParamId::Phys_BodyResonance, 0.9f); });
+    check(differ(brLo, brHi) > 1e-3,
+          "Forge Body Resonance: moves the body resonator and recolours the tone",
+          "rmsdiff=" + fmt(static_cast<float>(differ(brLo, brHi))));
+
+    // Wood damping: the resonator's Q changes how much the body rings.
+    const auto wdLo = play([](KeyRig& r){ r.setKnob(ParamId::Phys_WoodDamping, 0.1f); });
+    const auto wdHi = play([](KeyRig& r){ r.setKnob(ParamId::Phys_WoodDamping, 0.9f); });
+    check(differ(wdLo, wdHi) > 1e-3,
+          "Forge Wood Damping: changes the body resonator's Q",
+          "rmsdiff=" + fmt(static_cast<float>(differ(wdLo, wdHi))));
+
+    // String tension: scales the delay line, so the pitch moves.
+    const auto tnLo = play([](KeyRig& r){ r.setKnob(ParamId::Phys_StringTension, 0.2f); });
+    const auto tnHi = play([](KeyRig& r){ r.setKnob(ParamId::Phys_StringTension, 0.9f); });
+    check(freqWindow(tnLo, sr, 500, 8000) > 1.0 &&
+          std::fabs(freqWindow(tnLo, sr, 500, 8000) - freqWindow(tnHi, sr, 500, 8000)) > 2.0,
+          "Forge String Tension: retunes the plucked string",
+          "lo=" + fmt(static_cast<float>(freqWindow(tnLo, sr, 500, 8000))) +
+          " hi=" + fmt(static_cast<float>(freqWindow(tnHi, sr, 500, 8000))));
+}
+
+void gate_Forge_SubKnobs() {
+    const double sr = 48000.0;
+    auto play = [&](auto setup) {
+        KeyRig rig; rig.setMode(2);            // 808 sub
+        rig.setKnob(ParamId::Keyboard_Modulation, 0.0f);
+        setup(rig);
+        rig.key(45, true);                     // A2
+        return rig.render(static_cast<std::size_t>(sr * 0.4));
+    };
+
+    // Sub weight: the oscillator level. More weight, louder sub.
+    const auto swLo = play([](KeyRig& r){ r.setKnob(ParamId::Phys_SubWeight, 0.2f); });
+    const auto swHi = play([](KeyRig& r){ r.setKnob(ParamId::Phys_SubWeight, 1.0f); });
+    check(rmsOf(swHi) > rmsOf(swLo) * 1.3,
+          "Forge Sub Weight: raises the 808 oscillator level",
+          "lo=" + fmt(static_cast<float>(rmsOf(swLo))) + " hi=" + fmt(static_cast<float>(rmsOf(swHi))));
+
+    // Harmonic drive and sub saturation both add harmonics (brighter).
+    const auto hdLo = play([](KeyRig& r){ r.setKnob(ParamId::Phys_HarmonicDrive, 0.0f); });
+    const auto hdHi = play([](KeyRig& r){ r.setKnob(ParamId::Phys_HarmonicDrive, 1.0f); });
+    check(brightnessOf(hdHi) > brightnessOf(hdLo) * 1.1,
+          "Forge Harmonic Drive: saturates the 808 (brighter)",
+          "lo=" + fmt(static_cast<float>(brightnessOf(hdLo))) +
+          " hi=" + fmt(static_cast<float>(brightnessOf(hdHi))));
+
+    const auto ssLo = play([](KeyRig& r){ r.setKnob(ParamId::Phys_SubWeight, 1.0f);
+                                          r.setKnob(ParamId::Phys_HarmonicDrive, 0.0f);
+                                          r.setKnob(ParamId::Phys_SubSaturation, 0.0f); });
+    const auto ssHi = play([](KeyRig& r){ r.setKnob(ParamId::Phys_SubWeight, 1.0f);
+                                          r.setKnob(ParamId::Phys_HarmonicDrive, 0.0f);
+                                          r.setKnob(ParamId::Phys_SubSaturation, 1.0f); });
+    check(brightnessOf(ssHi) > brightnessOf(ssLo) * 1.1,
+          "Forge Sub Saturation: output drive adds harmonics",
+          "lo=" + fmt(static_cast<float>(brightnessOf(ssLo))) +
+          " hi=" + fmt(static_cast<float>(brightnessOf(ssHi))));
+
+    // Pitch envelope: a droop at the attack. With it, the start pitch is well
+    // above the settled pitch; without it, start and end match.
+    auto startEnd = [&](float env) {
+        const auto out = play([env](KeyRig& r){ r.setKnob(ParamId::Phys_SubWeight, 0.3f);
+                                                r.setKnob(ParamId::Phys_HarmonicDrive, 0.0f);
+                                                r.setKnob(ParamId::Phys_BodyResonance, 0.0f);
+                                                r.setKnob(ParamId::Phys_WoodDamping, 1.0f);
+                                                r.setKnob(ParamId::Phys_GlideTime, 0.0f);
+                                                r.setKnob(ParamId::Phys_PitchEnvelope, env); });
+        const double fStart = acPitch(out, sr, 300, 1500, 60.0, 1200.0);
+        const double fEnd   = acPitch(out, sr, 5000, 3000, 60.0, 400.0);
+        return std::make_pair(fStart, fEnd);
+    };
+    const auto [s0, e0] = startEnd(0.0f);
+    const auto [s1, e1] = startEnd(1.0f);
+    check(s0 > 1.0 && e0 > 1.0 && (s0 / e0) < 1.2 && (s1 / e1) > 1.4,
+          "Forge Pitch Envelope: bends the 808 start pitch down to the note",
+          "flat ratio=" + fmt(static_cast<float>(s0 / e0)) +
+          " env ratio=" + fmt(static_cast<float>(s1 / e1)));
+
+    // Glide: play a low note, release it, then a high note. With glide the
+    // second note starts low and slides up; without it, it starts on pitch.
+    auto glideRun = [&](float glide) {
+        KeyRig rig; rig.setMode(2);
+        rig.setKnob(ParamId::Keyboard_Modulation, 0.0f);
+        rig.setKnob(ParamId::Phys_HarmonicDrive, 0.0f);
+        rig.setKnob(ParamId::Phys_PitchEnvelope, 0.0f);
+        rig.setKnob(ParamId::Phys_GlideTime, glide);
+        rig.key(45, true);  rig.render(static_cast<std::size_t>(sr * 0.12));   // A2
+        rig.key(45, false);
+        rig.key(69, true);                                                     // A4
+        return rig.render(static_cast<std::size_t>(sr * 0.25));
+    };
+    const auto noGlide = glideRun(0.0f);
+    const auto glided  = glideRun(1.0f);
+    const double fNoGlide = freqWindow(noGlide, sr, 500, 3000);
+    const double fGlided  = freqWindow(glided,  sr, 500, 3000);
+    check(fNoGlide > 1.0 && fGlided > 1.0 && fGlided < fNoGlide - 20.0,
+          "Forge Glide Time: the new note slides up instead of jumping",
+          "noGlide start=" + fmt(static_cast<float>(fNoGlide)) +
+          " glided start=" + fmt(static_cast<float>(fGlided)));
+}
+
 } // namespace
 
 void runControlGates() {
@@ -680,6 +989,10 @@ void runControlGates() {
     gate_Engine_ReadsPerStripControls();
     gate_Beat_GrooveControls();
     gate_Mixer_StripsShapeTheirOwnTrack();
+    gate_Forge_Keyboard();
+    gate_Forge_Mode();
+    gate_Forge_PluckKnobs();
+    gate_Forge_SubKnobs();
 }
 
 } // namespace hem::test
