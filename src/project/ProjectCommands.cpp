@@ -8,6 +8,7 @@
 #include "instruments/Sfz.hpp"
 #include "midi/MidiFile.hpp"
 #include "midi/PatternForge.hpp"
+#include "project/FileDialogs.hpp"
 #include "project/BounceEngine.hpp"
 #include "project/HemProject.hpp"
 #include "project/WavIo.hpp"
@@ -250,11 +251,17 @@ std::string dispatchFileCommands(hem::ui::EngineGlue& glue,
     }
 
     if (bus.consume(hem::ui::ParamId::FileSave)) {
+        // Native Save-As dialog on Windows; headless this lands in projectDir.
         const std::string stem = timestampedName("session", "");
-        const std::string path = projectDir + "/" + stem + ".hemproj";
-        const std::string clipsAbs = projectDir + "/" + stem + "_clips";
+        const auto chosen = saveHemProject(projectDir, stem);
+        if (!chosen) return "[FILE] Save cancelled.";
+        const std::string path = *chosen;
+        const std::filesystem::path pp(path);
+        const std::string base = pp.stem().string();
+        const std::string parent = pp.has_parent_path() ? pp.parent_path().string() : projectDir;
+        const std::string clipsAbs = parent + "/" + base + "_clips";
         std::filesystem::create_directories(clipsAbs, ec);
-        const auto p = snapshotFromGlue(glue, bus, clipsAbs, stem + "_clips");
+        const auto p = snapshotFromGlue(glue, bus, clipsAbs, base + "_clips");
         if (p.writeToFile(path))
             return "[FILE] Saved " + path +
                    " (" + std::to_string(p.audioClips.size()) + " clips)";
@@ -262,17 +269,12 @@ std::string dispatchFileCommands(hem::ui::EngineGlue& glue,
     }
 
     if (bus.consume(hem::ui::ParamId::FileOpen)) {
-        // Load most-recent .hemproj in projectDir, if any.
-        std::filesystem::path pick;
-        std::filesystem::file_time_type best{};
-        for (auto& de : std::filesystem::directory_iterator(projectDir, ec)) {
-            if (!de.is_regular_file()) continue;
-            if (de.path().extension() != ".hemproj") continue;
-            auto t = std::filesystem::last_write_time(de.path(), ec);
-            if (pick.empty() || t > best) { pick = de.path(); best = t; }
-        }
-        if (pick.empty())
-            return "[FILE] Open: no .hemproj files in " + projectDir;
+        // Native Open dialog on Windows; headless this picks the newest
+        // .hemproj in projectDir.
+        const auto chosen = openHemProject(projectDir);
+        if (!chosen)
+            return "[FILE] Open: no .hemproj chosen (none found in " + projectDir + ").";
+        const std::filesystem::path pick(*chosen);
         bool ok = false;
         auto p = HemProject::loadFromFile(pick.string(), &ok);
         if (!ok) return "[FILE] Open FAILED: " + pick.string();
@@ -300,19 +302,23 @@ std::string dispatchFileCommands(hem::ui::EngineGlue& glue,
     }
 
     if (bus.consume(hem::ui::ParamId::FileImportStems)) {
-        // Placeholder: import every .wav in projectDir onto fresh tracks
-        // at Bar 1. Real IFileDialog hook lands on Windows.
+        // Native multi-select Import dialog on Windows; headless this takes
+        // every .wav / .mid in projectDir. Each file lands on a fresh track
+        // aligned to Bar 1.
+        const std::vector<std::string> files = importMedia(projectDir);
+        if (files.empty())
+            return "[FILE] Import: no files chosen.";
         auto& tl = glue.timeline();
         int imported = 0;
-        for (auto& de : std::filesystem::directory_iterator(projectDir, ec)) {
-            if (!de.is_regular_file()) continue;
-            if (de.path().extension() != ".wav") continue;
-            const int idx = tl.addTrack(de.path().stem().string());
+        for (const auto& f : files) {
+            const std::filesystem::path fp(f);
+            if (fp.extension() != ".wav") continue;   // MIDI import lands elsewhere
+            const int idx = tl.addTrack(fp.stem().string());
             if (idx < 0) break;
-            if (tl.importWav(idx, de.path().string(), 0)) ++imported;
+            if (tl.importWav(idx, f, 0)) ++imported;
         }
         return "[FILE] Imported " + std::to_string(imported) +
-               " WAV(s) from " + projectDir;
+               " WAV(s) of " + std::to_string(files.size()) + " chosen.";
     }
 
     // Extract Audio to MIDI (Riff Lab + Piano Roll buttons).

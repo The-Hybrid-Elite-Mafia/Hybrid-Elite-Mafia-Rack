@@ -90,6 +90,7 @@ add_library(hem_core STATIC
     src/project/HemProject.cpp
     src/project/BounceEngine.cpp
     src/project/ProjectCommands.cpp
+    src/project/FileDialogs.cpp
 
     src/ui/ControlManifest.cpp
     src/ui/ControlInput.cpp
@@ -182,8 +183,9 @@ target_link_libraries(hem_core PUBLIC hem_vst)
 
 if(WIN32)
     target_compile_definitions(hem_core PUBLIC HEM_PLATFORM_WINDOWS=1)
-    # ASIO driver enumeration (registry) and instantiation (COM).
-    target_link_libraries(hem_core PUBLIC ole32 advapi32 user32)
+    # ASIO driver enumeration (registry) and instantiation (COM); shell32
+    # for the native IFileOpenDialog / IFileSaveDialog pickers.
+    target_link_libraries(hem_core PUBLIC ole32 shell32 advapi32 user32)
     if(HEM_BUILD_AUDIO_IO)
         target_link_libraries(hem_core PUBLIC winhttp)
     endif()

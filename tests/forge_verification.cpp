@@ -39,6 +39,7 @@
 
 #include "project/BounceEngine.hpp"
 #include "project/HemProject.hpp"
+#include "project/FileDialogs.hpp"
 #include "project/ProjectCommands.hpp"
 #include "project/WavIo.hpp"
 
@@ -62,6 +63,7 @@
 #include <cstdlib>
 #include <cstdint>
 #include <filesystem>
+#include <chrono>
 #include <fstream>
 #include <numbers>
 #include <string>
@@ -1098,6 +1100,58 @@ void gate_HemProject_ClipRoundtrip() {
     std::remove(wavTmp.c_str());
 }
 
+// The native file pickers' headless fallback: OPEN picks the newest
+// .hemproj, SAVE builds a path under the dir, IMPORT returns exactly the
+// .wav/.mid present (ignoring other files). The Windows COM dialog path is
+// compiled under MSVC and verified interactively on the target machine.
+void gate_FileDialogs_Fallback() {
+    std::error_code ec;
+    const std::string dir = "build/_filedlg";
+    std::filesystem::remove_all(dir, ec);
+    std::filesystem::create_directories(dir, ec);
+
+    // Empty dir -> OPEN finds nothing.
+    check(!hem::project::openHemProject(dir).has_value(),
+          "FileDialogs: Open returns nothing when the folder has no .hemproj");
+
+    // Two projects, newest wins.
+    std::ofstream(dir + "/old.hemproj") << "{}";
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    std::ofstream(dir + "/new.hemproj") << "{}";
+    const auto opened = hem::project::openHemProject(dir);
+    check(opened.has_value() &&
+          std::filesystem::path(*opened).filename() == "new.hemproj",
+          "FileDialogs: Open picks the newest .hemproj",
+          opened ? *opened : std::string("(none)"));
+
+    // SAVE builds a path under the dir, with the .hemproj extension.
+    const auto saved = hem::project::saveHemProject(dir, "my_take");
+    check(saved.has_value() &&
+          std::filesystem::path(*saved).extension() == ".hemproj" &&
+          saved->find(dir) != std::string::npos &&
+          saved->find("my_take") != std::string::npos,
+          "FileDialogs: Save builds a .hemproj path under the folder",
+          saved ? *saved : std::string("(none)"));
+
+    // IMPORT returns exactly the .wav/.mid files, ignoring a .txt.
+    std::ofstream(dir + "/a.wav") << "x";
+    std::ofstream(dir + "/b.wav") << "x";
+    std::ofstream(dir + "/c.mid") << "x";
+    std::ofstream(dir + "/notes.txt") << "x";
+    const auto media = hem::project::importMedia(dir);
+    int wav = 0, mid = 0, other = 0;
+    for (const auto& f : media) {
+        const auto e = std::filesystem::path(f).extension();
+        if (e == ".wav") ++wav; else if (e == ".mid") ++mid; else ++other;
+    }
+    check(wav == 2 && mid == 1 && other == 0,
+          "FileDialogs: Import returns exactly the .wav/.mid files",
+          "wav=" + std::to_string(wav) + " mid=" + std::to_string(mid) +
+          " other=" + std::to_string(other));
+
+    std::filesystem::remove_all(dir, ec);
+}
+
 void gate_ProjectCommands_Dispatch() {
     hem::ui::ParamBus   bus;
     hem::ui::EngineGlue glue(48000.0);
@@ -1397,6 +1451,7 @@ int main() {
     gate_AudioToMidiJob_FileRoundtrip();
     gate_BounceEngine_MasterAndStems();
     gate_Timeline_ImportAndRender();
+    gate_FileDialogs_Fallback();
     gate_ProjectCommands_Dispatch();
     gate_HemProject_ClipRoundtrip();
     gate_CaptureBuffer_RecordAndCommit();
