@@ -72,8 +72,11 @@ void EngineGlue::sync(ParamBus& bus) {
     transport_.setBpm(bus.get(ParamId::SessionBpm));
     if (bus.consume(ParamId::TransportPlay))
         transport_.setState(hem::Transport::State::Playing);
-    if (bus.consume(ParamId::TransportStop))
+    if (bus.consume(ParamId::TransportStop)) {
+        // STOP rewinds to the top; PAUSE holds the playhead where it is.
         transport_.setState(hem::Transport::State::Stopped);
+        transport_.setPositionSamples(0);
+    }
     if (bus.consume(ParamId::TransportPause))
         transport_.setState(hem::Transport::State::Paused);
     if (bus.consume(ParamId::TransportRecord))

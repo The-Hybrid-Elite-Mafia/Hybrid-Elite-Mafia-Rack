@@ -37,8 +37,15 @@ public:
     // Audio thread. `inInterleaved` may be null (no input device), in
     // which case nothing is captured. Captures only while armed. Inputs
     // with more than kMaxChannels channels keep the first two.
+    // `timelinePos` is the playhead position of the first frame; the
+    // first push of a take stamps it as the take's start.
     void pushInput(const float* inInterleaved, std::size_t numFrames,
-                   int inputChannels) noexcept;
+                   int inputChannels, std::int64_t timelinePos = 0) noexcept;
+
+    // Playhead position at which the current take began recording.
+    std::int64_t takeStartSample() const noexcept {
+        return takeStart_.load(std::memory_order_acquire);
+    }
 
     // Move everything the audio thread has delivered so far into the take.
     void pump();
@@ -76,19 +83,20 @@ public:
 
     // Call once per UI frame with the current transport state. Pumps
     // while recording; when the transport leaves Recording the take is
-    // committed onto `timeline.track(trackIdx)` and its length returned.
+    // committed onto `timeline.track(trackIdx)` at the playhead position
+    // where recording began, and its length returned.
     // `trackIdx` is clamped to a valid track; a timeline with no tracks
     // gets one named "REC". While idle, anything a just-finished audio
     // block delivered after the commit is dropped.
     std::int64_t onTransportEdge(hem::Transport::State now,
                                  hem::Timeline&        timeline,
-                                 int                   trackIdx,
-                                 std::int64_t          startSample);
+                                 int                   trackIdx);
 
 private:
     int                               sampleRate_;
     std::atomic<bool>                 armed_{false};
     std::atomic<int>                  takeChannels_{0};   // 0 until the first push of a take
+    std::atomic<std::int64_t>         takeStart_{0};
     std::atomic<std::uint64_t>        dropped_{0};
     hem::FloatRingBuffer              ring_[kMaxChannels];
     std::vector<std::vector<float>>   take_;              // [ch][frame], UI thread only

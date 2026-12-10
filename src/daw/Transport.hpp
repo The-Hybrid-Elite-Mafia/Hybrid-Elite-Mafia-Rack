@@ -5,9 +5,14 @@
 
 namespace hem {
 
-// DAW master transport. BPM, time signature, sample rate, current frame
-// position. Thread-safe getters for the UI; the audio thread drives the
-// position via advance(). PPQ <-> samples conversion is exact in double.
+// DAW master transport. BPM, time signature, sample rate, playhead.
+//
+// The playhead belongs to the audio thread: it reads it with beginBlock()
+// at the top of every block and moves it with advancePlayhead(). Any other
+// thread moves the playhead with setPositionSamples(), which is a locate
+// request the audio thread applies at its next block boundary, so a block
+// is always rendered from one consistent position.
+// PPQ <-> samples conversion is exact in double.
 class Transport {
 public:
     enum class State : int { Stopped = 0, Playing = 1, Paused = 2, Recording = 3 };
@@ -30,14 +35,33 @@ public:
     void setState(State s) noexcept  { state_.store(s, std::memory_order_release); }
     State state() const noexcept     { return state_.load(std::memory_order_acquire); }
 
-    void setPositionSamples(std::int64_t s) noexcept { positionSamples_.store(s, std::memory_order_release); }
-    std::int64_t positionSamples() const noexcept    { return positionSamples_.load(std::memory_order_acquire); }
+    // Locate: any thread. Takes effect at the audio thread's next block.
+    void setPositionSamples(std::int64_t s) noexcept {
+        pendingLocate_.store(s < 0 ? 0 : s, std::memory_order_release);
+    }
 
-    // Advance the position by N frames; called once per audio block.
-    void advance(int frames) noexcept {
-        if (state() == State::Playing || state() == State::Recording) {
-            positionSamples_.fetch_add(static_cast<std::int64_t>(frames), std::memory_order_acq_rel);
-        }
+    // Where the playhead is, or where it is about to be if a locate has
+    // not been picked up yet.
+    std::int64_t positionSamples() const noexcept {
+        const std::int64_t pending = pendingLocate_.load(std::memory_order_acquire);
+        return pending != kNoLocate ? pending
+                                    : positionSamples_.load(std::memory_order_acquire);
+    }
+
+    // Audio thread, top of each block: apply a pending locate and return
+    // the position this block starts at. `located` reports whether the
+    // playhead was moved by a locate since the previous block.
+    std::int64_t beginBlock(bool& located) noexcept {
+        const std::int64_t pending =
+            pendingLocate_.exchange(kNoLocate, std::memory_order_acq_rel);
+        located = (pending != kNoLocate);
+        if (located) positionSamples_.store(pending, std::memory_order_release);
+        return positionSamples_.load(std::memory_order_acquire);
+    }
+
+    // Audio thread, end of each block it rendered while rolling.
+    void advancePlayhead(std::int64_t frames) noexcept {
+        positionSamples_.fetch_add(frames, std::memory_order_acq_rel);
     }
 
     // Beats (quarter notes) <-> samples at the current BPM and sample rate.
@@ -57,7 +81,9 @@ private:
     int                tsNumerator_     = 4;
     int                tsDenominator_   = 4;
     std::atomic<State> state_{State::Stopped};
+    static constexpr std::int64_t kNoLocate = INT64_MIN;
     std::atomic<std::int64_t> positionSamples_{0};
+    std::atomic<std::int64_t> pendingLocate_{kNoLocate};
 };
 
 } // namespace hem

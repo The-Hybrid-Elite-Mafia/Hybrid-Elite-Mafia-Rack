@@ -1,0 +1,402 @@
+// Transport gates: PLAY / STOP / PAUSE / locate drive one song position,
+// and the timeline, the beat grid, the metronome and recorded takes all
+// follow it to the sample.
+
+#include "AllocProbe.hpp"
+#include "TestKit.hpp"
+
+#include "audio/AudioIo.hpp"
+#include "daw/Timeline.hpp"
+#include "daw/Transport.hpp"
+#include "midi/PatternForge.hpp"
+#include "ui/ControlManifest.hpp"
+#include "ui/EngineGlue.hpp"
+#include "ui/ParamBus.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace hem::test {
+
+namespace {
+
+using hem::ui::ParamId;
+
+constexpr int    kSr = 48000;
+constexpr double kPi = 3.14159265358979323846;
+constexpr std::size_t kFade = 300;   // comfortably past the 5 ms (240) ramp
+
+std::shared_ptr<hem::SourceBuffer> source(std::int64_t frames, bool sine, float amp) {
+    auto s = std::make_shared<hem::SourceBuffer>();
+    s->sampleRate  = kSr;
+    s->numChannels = 1;
+    s->channels.assign(1, std::vector<float>(static_cast<std::size_t>(frames), amp));
+    if (sine)
+        for (std::int64_t i = 0; i < frames; ++i)
+            s->channels[0][static_cast<std::size_t>(i)] = amp * static_cast<float>(
+                std::sin(2.0 * kPi * 220.0 * static_cast<double>(i) / kSr));
+    return s;
+}
+
+hem::ClipPlacement placeAt(std::int64_t start, std::int64_t length) {
+    hem::ClipPlacement pl;
+    pl.timelineStartSamples = start;
+    pl.lengthSamples        = length;
+    return pl;
+}
+
+void clearPattern(hem::ui::EngineGlue& glue) {
+    auto edit = glue.editBeatPattern();
+    for (int lane = 0; lane < hem::midi::kDrumLanes; ++lane)
+        for (auto& st : edit->row(static_cast<hem::midi::DrumLane>(lane)).steps)
+            st.on = false;
+}
+
+void onlyStep(hem::ui::EngineGlue& glue, int step) {
+    clearPattern(glue);
+    glue.editBeatPattern()
+        ->row(hem::midi::DrumLane::Deep808Sub)
+        .steps[static_cast<std::size_t>(step)].on = true;
+}
+
+// One engine + device, driven the way the app drives it: buttons go on
+// the ParamBus, sync() runs on the "UI" side, render() is the callback.
+struct Rig {
+    hem::ui::ParamBus    bus;
+    hem::ui::EngineGlue  glue{kSr};
+    hem::audio::AudioIo  io{kSr, 512, glue, bus};
+    AllocCounts          heap{};
+
+    void press(ParamId button) { bus.fire(button); glue.sync(bus); }
+
+    std::vector<float> render(std::size_t frames, const float* in = nullptr) {
+        std::vector<float> out(frames * 2, 123.0f);
+        const auto before = threadAllocCounts();
+        io.process(in, out.data(), frames);
+        const auto after = threadAllocCounts();
+        heap.allocs += after.allocs - before.allocs;
+        heap.frees  += after.frees  - before.frees;
+        return out;
+    }
+    std::int64_t pos() const { return glue.transport().positionSamples(); }
+};
+
+float peak(const std::vector<float>& v, std::size_t fromFrame, std::size_t toFrame) {
+    float p = 0.0f;
+    for (std::size_t i = 2 * fromFrame; i < 2 * toFrame && i < v.size(); ++i)
+        p = std::max(p, std::fabs(v[i]));
+    return p;
+}
+
+// Index of the first frame with any non-zero sample, or -1.
+std::int64_t firstSound(const std::vector<float>& v) {
+    for (std::size_t i = 0; i < v.size(); ++i)
+        if (v[i] != 0.0f) return static_cast<std::int64_t>(i / 2);
+    return -1;
+}
+
+// Largest jump between consecutive left samples, starting from `prev`.
+float maxStep(const std::vector<float>& v, float prev) {
+    float m = 0.0f;
+    for (std::size_t i = 0; i < v.size(); i += 2) {
+        m = std::max(m, std::fabs(v[i] - prev));
+        prev = v[i];
+    }
+    return m;
+}
+
+bool sameFrom(const std::vector<float>& got, std::size_t gotFrame,
+              const std::vector<float>& ref, std::size_t refFrame, std::size_t frames) {
+    if (2 * (gotFrame + frames) > got.size() || 2 * (refFrame + frames) > ref.size())
+        return false;
+    return std::equal(got.begin() + static_cast<std::ptrdiff_t>(2 * gotFrame),
+                      got.begin() + static_cast<std::ptrdiff_t>(2 * (gotFrame + frames)),
+                      ref.begin() + static_cast<std::ptrdiff_t>(2 * refFrame));
+}
+
+// ---------------------------------------------------------------------------
+
+void gate_Transport_Locate() {
+    hem::Transport t;
+    bool located = true;
+    check(t.beginBlock(located) == 0 && !located,
+          "Transport: a block with no locate reports none");
+    t.setPositionSamples(4321);
+    const bool visible = (t.positionSamples() == 4321);
+    const std::int64_t at = t.beginBlock(located);
+    check(visible && at == 4321 && located,
+          "Transport: locate is visible at once and applied at the next block");
+    t.advancePlayhead(512);
+    check(t.beginBlock(located) == 4833 && !located && t.positionSamples() == 4833,
+          "Transport: playhead advances from the located position");
+    t.setPositionSamples(-50);
+    check(t.positionSamples() == 0, "Transport: locate before the start clamps to 0");
+}
+
+void gate_Transport_PlayAfterIdle() {
+    // Reference: PLAY pressed the instant the device opens.
+    Rig ref;
+    auto& rtl = ref.glue.timeline();
+    rtl.addClipToTrack(rtl.addTrack("A"), source(2 * kSr, true, 0.4f), placeAt(0, 2 * kSr));
+    ref.press(ParamId::TransportPlay);
+    const auto want = ref.render(40000);
+
+    // Same project, but the device has been running for ~10 s first.
+    Rig rig;
+    auto& tl = rig.glue.timeline();
+    tl.addClipToTrack(tl.addTrack("A"), source(2 * kSr, true, 0.4f), placeAt(0, 2 * kSr));
+    rig.glue.sync(rig.bus);
+    const auto idle = rig.render(480000);
+    check(peak(idle, 0, 480000) == 0.0f && rig.pos() == 0,
+          "Idle device: pure silence and the song position stays at 0");
+    rig.press(ParamId::TransportPlay);
+    const auto got = rig.render(40000);
+    check(got == want && peak(got, 0, 40000) > 0.1f,
+          "PLAY after 10 s idle: song starts from bar 1, bit-identical to an immediate PLAY",
+          "peak=" + std::to_string(peak(got, 0, 40000)));
+    check(rig.pos() == 40000, "PLAY: song position advanced by the frames rendered",
+          "pos=" + std::to_string(rig.pos()));
+
+    // STOP rewinds; the next PLAY is the same performance again: voices
+    // and beat clock restart instead of carrying on from where they froze.
+    rig.press(ParamId::TransportStop);
+    const bool rewound = (rig.pos() == 0);
+    const auto tail = rig.render(2048);
+    rig.press(ParamId::TransportPlay);
+    const auto again = rig.render(40000);
+    check(rewound && peak(tail, kFade, 2048) == 0.0f && again == want,
+          "STOP rewinds to the top; PLAY again is bit-identical to the first pass");
+    check(rig.heap.allocs == 0 && rig.heap.frees == 0,
+          "Play / stop / play: no heap activity inside the audio callback",
+          "allocs=" + std::to_string(rig.heap.allocs) +
+          " frees=" + std::to_string(rig.heap.frees));
+}
+
+void gate_Transport_PauseAndStopAreClickFree() {
+    Rig rig;
+    clearPattern(rig.glue);
+    auto& tl = rig.glue.timeline();
+    tl.addClipToTrack(tl.addTrack("DC"), source(20 * kSr, false, 0.5f), placeAt(0, 20 * kSr));
+    rig.press(ParamId::TransportPlay);
+    const auto a = rig.render(4800);
+    const float level = a[a.size() - 2];
+    const float ramp  = level / 200.0f;   // one 5 ms fade step, with margin
+
+    rig.press(ParamId::TransportPause);
+    const auto paused = rig.render(4800);
+    check(level > 0.1f && maxStep(paused, level) <= ramp &&
+          peak(paused, kFade, 4800) == 0.0f,
+          "PAUSE: output ramps to silence with no step (was a hard cut)",
+          "level=" + std::to_string(level) +
+          " maxStep=" + std::to_string(maxStep(paused, level)));
+    check(rig.pos() == 4800, "PAUSE: song position holds",
+          "pos=" + std::to_string(rig.pos()));
+
+    rig.press(ParamId::TransportPlay);
+    const auto resumed = rig.render(4800);
+    check(std::fabs(resumed[0]) <= ramp && maxStep(resumed, 0.0f) <= ramp &&
+          resumed[2 * kFade] == level && resumed[resumed.size() - 2] == level,
+          "Resume from PAUSE: ramps back in to the exact level",
+          "first=" + std::to_string(resumed[0]) +
+          " maxStep=" + std::to_string(maxStep(resumed, 0.0f)));
+    check(rig.pos() == 9600, "Resume: continues from the paused position",
+          "pos=" + std::to_string(rig.pos()));
+
+    rig.press(ParamId::TransportStop);
+    const auto stopped = rig.render(4800);
+    check(maxStep(stopped, level) <= ramp && peak(stopped, kFade, 4800) == 0.0f &&
+          rig.pos() == 0,
+          "STOP: ramps to silence with no step, position back to 0",
+          "maxStep=" + std::to_string(maxStep(stopped, level)));
+    check(rig.heap.allocs == 0 && rig.heap.frees == 0,
+          "Pause / resume / stop: no heap activity inside the audio callback");
+}
+
+void gate_Transport_LocatePlaysTheRightAudio() {
+    Rig ref;
+    clearPattern(ref.glue);
+    auto& rtl = ref.glue.timeline();
+    rtl.addClipToTrack(rtl.addTrack("A"), source(2 * kSr, true, 0.4f), placeAt(0, 2 * kSr));
+    ref.press(ParamId::TransportPlay);
+    const auto want = ref.render(60000);
+
+    Rig rig;
+    clearPattern(rig.glue);
+    auto& tl = rig.glue.timeline();
+    tl.addClipToTrack(tl.addTrack("A"), source(2 * kSr, true, 0.4f), placeAt(0, 2 * kSr));
+    rig.glue.transport().setPositionSamples(30000);
+    rig.press(ParamId::TransportPlay);
+    const auto got = rig.render(10000);
+    check(sameFrom(got, kFade, want, 30000 + kFade, 10000 - kFade) &&
+          maxStep(got, 0.0f) < 0.02f,
+          "Locate then PLAY: plays the audio at that position, ramped in",
+          "maxStep=" + std::to_string(maxStep(got, 0.0f)));
+
+    // Locate while rolling.
+    rig.glue.transport().setPositionSamples(5000);
+    const auto jumped = rig.render(10000);
+    check(sameFrom(jumped, kFade, want, 5000 + kFade, 10000 - kFade) &&
+          rig.pos() == 15000,
+          "Locate while playing: playback continues from the new position",
+          "pos=" + std::to_string(rig.pos()));
+}
+
+void gate_BeatClock_LockedToSongPosition() {
+    // 120 BPM at 48 kHz: one 1/16 step is exactly 6000 samples.
+    {
+        Rig rig;
+        onlyStep(rig.glue, 0);
+        rig.press(ParamId::TransportPlay);
+        const auto out = rig.render(6000);
+        check(firstSound(out) == 0,
+              "Beat grid: step 1 sounds on the first sample of bar 1 (was skipped until the loop came round)",
+              "first sounding frame=" + std::to_string(firstSound(out)));
+    }
+    {
+        Rig rig;
+        onlyStep(rig.glue, 4);
+        rig.press(ParamId::TransportPlay);
+        const auto out = rig.render(30000);
+        check(firstSound(out) == 24000,
+              "Beat grid @120 BPM: step 5 sounds at sample 24000 exactly",
+              "first sounding frame=" + std::to_string(firstSound(out)));
+    }
+    {
+        Rig rig;
+        onlyStep(rig.glue, 31);
+        rig.press(ParamId::TransportPlay);
+        const auto out = rig.render(190000);
+        check(firstSound(out) == 186000,
+              "Beat grid @120 BPM: step 32 sounds at sample 186000 exactly (no drift)",
+              "first sounding frame=" + std::to_string(firstSound(out)));
+    }
+    {
+        // 140 BPM: a step is 5142.857 samples; step 5 lands on ceil(20571.43).
+        Rig rig;
+        onlyStep(rig.glue, 4);
+        rig.bus.set(ParamId::SessionBpm, 140.0f);
+        rig.press(ParamId::TransportPlay);
+        const auto out = rig.render(30000);
+        check(firstSound(out) == 20572,
+              "Beat grid @140 BPM: step 5 sounds at sample 20572 exactly",
+              "first sounding frame=" + std::to_string(firstSound(out)));
+    }
+    {
+        // Start mid-song at sample 100000: the next step is #17 at 102000.
+        Rig rig;
+        onlyStep(rig.glue, 17);
+        rig.glue.transport().setPositionSamples(100000);
+        rig.press(ParamId::TransportPlay);
+        const auto out = rig.render(6000);
+        check(firstSound(out) == 2000,
+              "Beat grid after a locate: the next step lands on the song's grid, not the device's",
+              "first sounding frame=" + std::to_string(firstSound(out)));
+    }
+    {
+        // Starting exactly on a step plays that step.
+        Rig rig;
+        onlyStep(rig.glue, 4);
+        rig.glue.transport().setPositionSamples(24000);
+        rig.press(ParamId::TransportPlay);
+        const auto out = rig.render(600);
+        check(firstSound(out) >= 0 && firstSound(out) <= 1,
+              "Beat grid: starting exactly on a step plays it",
+              "first sounding frame=" + std::to_string(firstSound(out)));
+    }
+}
+
+void gate_Metronome_OnTheBeat() {
+    Rig rig;
+    clearPattern(rig.glue);
+    rig.bus.set(ParamId::TransportMetronome, 1.0f);
+    rig.press(ParamId::TransportPlay);
+    const auto out = rig.render(100000);
+
+    const auto L = [&](std::size_t frame) { return out[2 * frame]; };
+    // 25 ms click = 1200 samples; quarter note = 24000 samples.
+    const bool onBeat =
+        L(1) != 0.0f && peak(out, 1200, 24000) == 0.0f && L(24000) == 0.0f &&
+        L(24001) != 0.0f && peak(out, 25200, 48000) == 0.0f && L(48001) != 0.0f &&
+        L(72001) != 0.0f && L(96001) != 0.0f;
+    check(onBeat, "Metronome: a click on every quarter note, starting at sample 0, silence between",
+          "L1=" + std::to_string(L(1)) + " L24001=" + std::to_string(L(24001)));
+
+    // Bar accent is 2 kHz, the other beats 1 kHz: the first click sample
+    // is sin(2*pi*f/sr), so the accent is 1.983x larger.
+    const float ratio = L(24001) != 0.0f ? L(1) / L(24001) : 0.0f;
+    check(std::fabs(ratio - 1.983f) < 0.01f && L(96001) == L(1) && L(48001) == L(24001),
+          "Metronome: accent on the first beat of each bar only",
+          "accent/normal=" + std::to_string(ratio));
+}
+
+void gate_Record_TakeLandsWhereRecordingStarted() {
+    Rig rig;
+    clearPattern(rig.glue);
+    rig.io.setInputChannels(2);
+    rig.glue.timeline().addTrack("REC");
+    rig.bus.set(ParamId::Track_RecordArm, 1.0f);
+    rig.glue.sync(rig.bus);
+
+    std::vector<float> in(512 * 2);
+    float v = 0.0f;
+    const auto feed = [&](int blocks) {
+        for (int b = 0; b < blocks; ++b) {
+            for (std::size_t f = 0; f < 512; ++f) {
+                v += 1.0f;
+                in[2 * f]     =  v;
+                in[2 * f + 1] = -v;
+            }
+            rig.render(512, in.data());
+            rig.io.capture().onTransportEdge(rig.glue.transport().state(),
+                                             rig.glue.timeline(), 0);
+        }
+    };
+
+    feed(100);                                      // device idle, input present
+    rig.glue.transport().setPositionSamples(48000); // bar 1 + 1 s
+    rig.press(ParamId::TransportRecord);
+    const float firstRecorded = v + 1.0f;
+    feed(10);
+    rig.press(ParamId::TransportStop);
+    for (std::size_t f = 0; f < 512; ++f) { v += 1.0f; in[2 * f] = v; in[2 * f + 1] = -v; }
+    rig.render(512, in.data());
+    const auto n = rig.io.capture().onTransportEdge(rig.glue.transport().state(),
+                                                    rig.glue.timeline(), 0);
+
+    const auto& clips = rig.glue.timeline().track(0).clips();
+    const bool one = (clips.size() == 1);
+    const std::int64_t start = one ? clips[0].clip.placement().timelineStartSamples : -1;
+    check(n == 5120 && one && start == 48000,
+          "Record: the take is placed where recording began (was placed at the stop time)",
+          "frames=" + std::to_string(n) + " start=" + std::to_string(start));
+
+    // Play it back from the top: silence until 48000, then the take.
+    rig.bus.set(ParamId::Track_RecordArm, 0.0f);
+    rig.press(ParamId::TransportPlay);
+    const auto out = rig.render(48010);
+    check(firstSound(out) == 48000 && firstRecorded > 1.0f,
+          "Record: playback of the take starts on the sample it was recorded at",
+          "first sounding frame=" + std::to_string(firstSound(out)));
+    check(rig.heap.allocs == 0 && rig.heap.frees == 0,
+          "Record / stop / play: no heap activity inside the audio callback",
+          "allocs=" + std::to_string(rig.heap.allocs) +
+          " frees=" + std::to_string(rig.heap.frees));
+}
+
+} // namespace
+
+void runTransportGates() {
+    gate_Transport_Locate();
+    gate_Transport_PlayAfterIdle();
+    gate_Transport_PauseAndStopAreClickFree();
+    gate_Transport_LocatePlaysTheRightAudio();
+    gate_BeatClock_LockedToSongPosition();
+    gate_Metronome_OnTheBeat();
+    gate_Record_TakeLandsWhereRecordingStarted();
+}
+
+} // namespace hem::test

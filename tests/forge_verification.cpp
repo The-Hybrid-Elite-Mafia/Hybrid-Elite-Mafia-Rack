@@ -956,14 +956,15 @@ void gate_CaptureBuffer_RecordAndCommit() {
     tl2.addTrack("REC2");
     hem::audio::CaptureBuffer cap2(sr);
     cap2.setArmed(true);
-    for (int b = 0; b < 2; ++b) cap2.pushInput(block.data(), 512, 2);
+    for (int b = 0; b < 2; ++b)
+        cap2.pushInput(block.data(), 512, 2, 2000 + static_cast<std::int64_t>(b) * 512);
     // Prime previous state as Recording.
-    cap2.onTransportEdge(hem::Transport::State::Recording, tl2, 0, 0);
+    cap2.onTransportEdge(hem::Transport::State::Recording, tl2, 0);
     check(cap2.framesCaptured() == 2 * 512,
           "CaptureBuffer: edge priming leaves take intact");
     // Transition out of Recording: expect auto-commit.
     const auto edgeN = cap2.onTransportEdge(hem::Transport::State::Stopped,
-                                            tl2, 0, 2000);
+                                            tl2, 0);
     check(edgeN == 2 * 512,
           "CaptureBuffer: edge-commit length",
           "n=" + std::to_string(edgeN));
@@ -1328,6 +1329,7 @@ int main() {
     gate_AudioIo_MetronomeClicks();
 
     hem::test::runRealtimeGates();
+    hem::test::runTransportGates();
 
     std::printf("---------------------------------------------------------------\n");
     std::printf("Results: %d passed, %d failed\n", g_passes, g_fails);

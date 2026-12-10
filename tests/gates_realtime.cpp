@@ -316,7 +316,7 @@ void gate_AudioThread_NoHeap() {
             if (edits % 400 == 199) bus.fire(ParamId::TransportStop);
             if (edits % 400 == 399) bus.fire(ParamId::TransportRecord);
             glue.sync(bus);
-            committed += io.capture().onTransportEdge(glue.transport().state(), tl, 0, 0);
+            committed += io.capture().onTransportEdge(glue.transport().state(), tl, 0);
             ++edits;
         }
         stop.store(true);

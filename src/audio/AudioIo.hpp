@@ -47,7 +47,8 @@ public:
     double sampleRate() const noexcept { return sr_; }
     std::size_t blockSize() const noexcept { return block_; }
 
-    // Monotonic frame counter -- useful for tests.
+    // Frames rendered since construction, rolling or not. This is device
+    // time, not song position: the song position is the transport's.
     std::uint64_t framesWritten() const noexcept { return written_; }
 
     // Live input capture. The device backend calls processBlock() with
@@ -61,6 +62,8 @@ public:
 private:
     void renderChunk(const float* inInterleaved, float* outInterleaved,
                      std::size_t n) noexcept;   // n <= block_
+    void resyncBeatClock(double stepSamples) noexcept;
+    void stopVoices() noexcept;
 
     double                 sr_;
     std::size_t            block_;
@@ -72,9 +75,19 @@ private:
     // Timeline mix for the current block; sized once in the constructor.
     std::vector<float>     tlScratch_;
 
-    // Scratch for the beat engine's tick accumulator.
-    double                 beatAccumSec_ = 0.0;
-    int                    beatStep_     = 0;
+    // Song position of the next frame to render. Follows the transport
+    // playhead while rolling; runs on past it for the short fade-out
+    // after STOP/PAUSE.
+    std::int64_t           renderPos_  = 0;
+    bool                   wasRolling_ = false;
+    float                  fadeGain_   = 0.0f;   // 0 = silent, 1 = full
+    float                  fadeStep_   = 1.0f;   // per-sample ramp
+
+    // Beat clock, locked to the song position: step k of the 1/16 grid
+    // sounds at sample ceil(k * stepSamples_).
+    double                 stepSamples_    = 0.0;
+    std::int64_t           nextStep_       = 0;
+    std::int64_t           nextStepSample_ = 0;
 
     CaptureBuffer          capture_;
     int                    inputChannels_ = 2;

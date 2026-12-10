@@ -110,12 +110,10 @@ int App::run() {
         // Auto-commit live take on REC -> any-other-state transition.
         if (impl_->io) {
             const auto now = impl_->glue->transport().state();
-            const std::int64_t where =
-                static_cast<std::int64_t>(impl_->io->framesWritten());
             const int target = impl_->glue->timeline().numTracks() > 0
                              ? impl_->glue->timeline().numTracks() - 1 : 0;
             const auto n = impl_->io->capture().onTransportEdge(
-                now, impl_->glue->timeline(), target, where);
+                now, impl_->glue->timeline(), target);
             if (n > 0) impl_->statusLine =
                 "[REC] Committed take (" + std::to_string(n) + " frames) to track "
                 + std::to_string(target);

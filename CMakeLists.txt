@@ -206,7 +206,7 @@ if(HEM_BUILD_TESTS)
     enable_testing()
     add_executable(forge_verification
         tests/forge_verification.cpp
-        tests/gates_realtime.cpp
+        tests/gates_realtime.cpp tests/gates_transport.cpp
         tests/AllocProbe.cpp)
     target_link_libraries(forge_verification PRIVATE hem_core)
     target_include_directories(forge_verification PRIVATE

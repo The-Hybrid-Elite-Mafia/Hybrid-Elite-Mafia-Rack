@@ -20,13 +20,15 @@ CaptureBuffer::CaptureBuffer(int sampleRate) : sampleRate_(sampleRate) {
 }
 
 void CaptureBuffer::pushInput(const float* in, std::size_t numFrames,
-                              int inputChannels) noexcept {
+                              int inputChannels,
+                              std::int64_t timelinePos) noexcept {
     if (!armed_.load(std::memory_order_acquire)) return;
     if (!in || numFrames == 0 || inputChannels <= 0) return;
 
     int ch = takeChannels_.load(std::memory_order_acquire);
     if (ch == 0) {
         ch = std::min(inputChannels, kMaxChannels);
+        takeStart_.store(timelinePos, std::memory_order_release);
         takeChannels_.store(ch, std::memory_order_release);
     }
 
@@ -116,8 +118,7 @@ void CaptureBuffer::discard() {
 
 std::int64_t CaptureBuffer::onTransportEdge(hem::Transport::State now,
                                             hem::Timeline&        tl,
-                                            int                   trackIdx,
-                                            std::int64_t          startSample) {
+                                            int                   trackIdx) {
     const bool wasRecording = (lastState_ == hem::Transport::State::Recording);
     const bool isRecording  = (now        == hem::Transport::State::Recording);
     lastState_ = now;
@@ -132,7 +133,7 @@ std::int64_t CaptureBuffer::onTransportEdge(hem::Transport::State now,
     }
     if (tl.numTracks() == 0) tl.addTrack("REC");
     if (trackIdx < 0 || trackIdx >= tl.numTracks()) trackIdx = tl.numTracks() - 1;
-    return commitToTimeline(tl, trackIdx, startSample);
+    return commitToTimeline(tl, trackIdx, takeStartSample());
 }
 
 } // namespace hem::audio

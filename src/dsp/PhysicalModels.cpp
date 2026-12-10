@@ -97,6 +97,7 @@ void BowedString::bow(float pitchHz, float bowForce, float bowVelocity) noexcept
     bowVelocity_ = std::clamp(bowVelocity, 0.0f, 1.0f);
     bridgeFilter_.setSampleRate(sampleRate_);
     bridgeFilter_.set(BiquadMode::LowPass, pitchHz * 6.0f, 0.707f);
+    bridgeFilter_.reset();   // a new bow stroke starts from a still string
     active_ = true;
 }
 
