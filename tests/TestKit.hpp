@@ -20,5 +20,6 @@ void runTransportGates();
 void runControlGates();
 void runBounceGates();
 void runLimiterGates();
+void runAsioGates();
 
 } // namespace hem::test

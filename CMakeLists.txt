@@ -103,6 +103,9 @@ add_library(hem_core STATIC
 
     src/audio/AudioIo.cpp
     src/audio/CaptureBuffer.cpp
+    src/audio/asio/AsioSampleConvert.cpp
+    src/audio/asio/AsioDevice.cpp
+    src/audio/asio/AsioDriverRegistry.cpp
 )
 
 if(HEM_BUILD_UI)
@@ -146,7 +149,8 @@ if(HEM_BUILD_UI)
 endif()
 
 if(HEM_BUILD_AUDIO_IO)
-    target_sources(hem_core PRIVATE src/audio/MiniaudioBackend.cpp)
+    target_sources(hem_core PRIVATE src/audio/MiniaudioBackend.cpp
+                                    src/audio/DeviceManager.cpp)
     target_include_directories(hem_core PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/third_party/miniaudio)
     target_compile_definitions(hem_core PUBLIC HEM_HAS_MINIAUDIO=1)
@@ -175,6 +179,8 @@ target_compile_features(hem_core PUBLIC cxx_std_23)
 
 if(WIN32)
     target_compile_definitions(hem_core PUBLIC HEM_PLATFORM_WINDOWS=1)
+    # ASIO driver enumeration (registry) and instantiation (COM).
+    target_link_libraries(hem_core PUBLIC ole32 advapi32 user32)
     if(HEM_BUILD_VST3 OR HEM_BUILD_AUDIO_IO)
         target_link_libraries(hem_core PUBLIC winhttp)
     endif()
@@ -210,6 +216,7 @@ if(HEM_BUILD_TESTS)
     add_executable(forge_verification
         tests/forge_verification.cpp
         tests/gates_realtime.cpp tests/gates_transport.cpp tests/gates_controls.cpp tests/gates_bounce.cpp tests/gates_limiter.cpp
+        tests/gates_asio.cpp
         tests/AllocProbe.cpp)
     target_link_libraries(forge_verification PRIVATE hem_core)
     target_include_directories(forge_verification PRIVATE
