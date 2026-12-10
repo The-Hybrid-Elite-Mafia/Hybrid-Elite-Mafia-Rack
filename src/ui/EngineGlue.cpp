@@ -41,6 +41,8 @@ EngineGlue::EngineGlue(double sampleRate)
 
     std::string err;
     masterInserts_.setProcessSetup({sampleRate, 512, false}, err);
+    for (auto& ch : channelInserts_)
+        ch.setProcessSetup({sampleRate, 512, false}, err);
 }
 
 void EngineGlue::publishBeatPattern() {
@@ -61,6 +63,12 @@ EngineGlue::StripParams EngineGlue::strip(int s) const noexcept {
     p.mute  = a.mute.load(std::memory_order_relaxed);
     p.solo  = a.solo.load(std::memory_order_relaxed);
     p.phase = a.phase.load(std::memory_order_relaxed);
+    p.eqHf  = a.eqHf.load(std::memory_order_relaxed);
+    p.eqHmf = a.eqHmf.load(std::memory_order_relaxed);
+    p.eqLmf = a.eqLmf.load(std::memory_order_relaxed);
+    p.eqLf  = a.eqLf.load(std::memory_order_relaxed);
+    p.auxA  = a.auxA.load(std::memory_order_relaxed);
+    p.auxB  = a.auxB.load(std::memory_order_relaxed);
     return p;
 }
 
@@ -99,6 +107,14 @@ void EngineGlue::pullParams(const ParamBus& bus) noexcept {
         a.mute.store(bus.get(mixerParam(s, MixerField::Mute))  >= 0.5f, std::memory_order_relaxed);
         a.solo.store(bus.get(mixerParam(s, MixerField::Solo))  >= 0.5f, std::memory_order_relaxed);
         a.phase.store(bus.get(mixerParam(s, MixerField::Phase)) >= 0.5f, std::memory_order_relaxed);
+        a.eqHf.store(bus.get(mixerParam(s, MixerField::EqHf)),  std::memory_order_relaxed);
+        a.eqHmf.store(bus.get(mixerParam(s, MixerField::EqHmf)), std::memory_order_relaxed);
+        a.eqLmf.store(bus.get(mixerParam(s, MixerField::EqLmf)), std::memory_order_relaxed);
+        a.eqLf.store(bus.get(mixerParam(s, MixerField::EqLf)),  std::memory_order_relaxed);
+        a.auxA.store(std::clamp(bus.get(mixerParam(s, MixerField::AuxA)), 0.0f, 1.0f),
+                     std::memory_order_relaxed);
+        a.auxB.store(std::clamp(bus.get(mixerParam(s, MixerField::AuxB)), 0.0f, 1.0f),
+                     std::memory_order_relaxed);
     }
 
     physTension_.store(bus.get(ParamId::Phys_StringTension), std::memory_order_relaxed);
@@ -154,6 +170,12 @@ void EngineGlue::copyProjectStateFrom(const EngineGlue& other) {
         a.mute.store(p.mute, std::memory_order_relaxed);
         a.solo.store(p.solo, std::memory_order_relaxed);
         a.phase.store(p.phase, std::memory_order_relaxed);
+        a.eqHf.store(p.eqHf, std::memory_order_relaxed);
+        a.eqHmf.store(p.eqHmf, std::memory_order_relaxed);
+        a.eqLmf.store(p.eqLmf, std::memory_order_relaxed);
+        a.eqLf.store(p.eqLf, std::memory_order_relaxed);
+        a.auxA.store(p.auxA, std::memory_order_relaxed);
+        a.auxB.store(p.auxB, std::memory_order_relaxed);
     }
 
     const AudioParams p = other.audioSnapshot();

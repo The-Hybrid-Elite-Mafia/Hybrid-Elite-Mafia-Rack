@@ -167,6 +167,14 @@ public:
                                 float* outStereo,
                                 const TrackMix* mix, int mixCount) noexcept;
 
+    // Render ONE track's clips at unity gain (clip gain only -- no track
+    // gain, pan, mute or solo) into the planar buffers outL/outR (each
+    // size >= numFrames), overwriting them. Used by the per-channel mixer
+    // path, which applies EQ, inserts, fader, pan and sends afterwards.
+    static void renderTrackPlanar(const TrackSnap& tr,
+                                  std::int64_t tlStart, int numFrames,
+                                  float* outL, float* outR) noexcept;
+
     // Timeline position just past the end of the last clip on any track,
     // 0 if there are no clips (editing thread only).
     std::int64_t endSamples() const noexcept;

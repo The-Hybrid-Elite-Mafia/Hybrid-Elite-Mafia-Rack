@@ -17,8 +17,14 @@ AudioIo::AudioIo(double sampleRate, std::size_t blockSize,
       tlScratch_(block_ * 2, 0.0f),
       chL_(block_, 0.0f), chR_(block_, 0.0f),
       clickScratch_(block_, 0.0f), monScratch_(block_, 1.0f),
+      trkL_(block_, 0.0f), trkR_(block_, 0.0f),
+      revSendL_(block_, 0.0f), revSendR_(block_, 0.0f),
+      dlySendL_(block_, 0.0f), dlySendR_(block_, 0.0f),
       capture_(static_cast<int>(sampleRate)) {
     limiter_.prepare(sr_);
+    for (auto& eq : chanEq_) eq.setSampleRate(sr_);
+    reverb_.prepare(sr_);
+    delay_.prepare(sr_);
     setDeviceLatency(0, 0);
 }
 
@@ -108,6 +114,7 @@ int AudioIo::buildTrackMix(const hem::TimelineSnapshot& snap) noexcept {
                    glue_.strip(hem::ui::kMixerStripBeatBus).solo;
     for (int i = 0; i < n && i < hem::ui::kMixerChannels && !anySolo; ++i)
         anySolo = glue_.strip(i).solo;
+    anySolo_ = anySolo;
 
     for (int i = 0; i < n; ++i) {
         const auto& tr = snap.tracks[static_cast<std::size_t>(i)];
@@ -128,9 +135,123 @@ int AudioIo::buildTrackMix(const hem::TimelineSnapshot& snap) noexcept {
         m.r1 = r;
         prevL_[k] = l;
         prevR_[k] = r;
+
+        // Post-fader sends: a muted / soloed-out track feeds nothing.
+        const float sa = silent ? 0.0f : st.auxA;
+        const float sb = silent ? 0.0f : st.auxB;
+        prevAuxA_[k] = havePrev_[k] ? auxA_[k] : sa;
+        prevAuxB_[k] = havePrev_[k] ? auxB_[k] : sb;
+        auxA_[k] = sa;
+        auxB_[k] = sb;
         havePrev_[k] = true;
     }
     return n;
+}
+
+namespace {
+// Linear ramp value at frame i of n, from a to b.
+inline float rampAt(float a, float b, float invN, float fi) noexcept {
+    return (a == b) ? b : a + (b - a) * invN * fi;
+}
+} // namespace
+
+void AudioIo::renderTracks(const hem::TimelineSnapshot& snap, int mixed,
+                           std::size_t n, const hem::vst::TransportInfo& tinfo) noexcept {
+    float* const tlBuf = tlScratch_.data();
+    std::fill(tlBuf, tlBuf + 2 * n, 0.0f);
+    std::fill(revSendL_.begin(), revSendL_.begin() + n, 0.0f);
+    std::fill(revSendR_.begin(), revSendR_.begin() + n, 0.0f);
+    std::fill(dlySendL_.begin(), dlySendL_.begin() + n, 0.0f);
+    std::fill(dlySendR_.begin(), dlySendR_.begin() + n, 0.0f);
+
+    const float invN = 1.0f / static_cast<float>(n);
+    bool anyRevSend = false, anyDlySend = false;
+
+    const int nt = std::min(mixed, static_cast<int>(snap.tracks.size()));
+    for (int i = 0; i < nt; ++i) {
+        const auto k = static_cast<std::size_t>(i);
+        const hem::TrackMix& m = trackMix_[k];
+        const float sa0 = prevAuxA_[k], sa1 = auxA_[k];
+        const float sb0 = prevAuxB_[k], sb1 = auxB_[k];
+        const bool gainZero = (m.l0 == 0.0f && m.r0 == 0.0f &&
+                               m.l1 == 0.0f && m.r1 == 0.0f);
+        const bool sendZero = (sa0 == 0.0f && sa1 == 0.0f &&
+                               sb0 == 0.0f && sb1 == 0.0f);
+        if (gainZero && sendZero) continue;
+
+        // 1. Dry clips of this track (clip gain only) into planar scratch.
+        hem::Timeline::renderTrackPlanar(snap.tracks[k], renderPos_,
+                                         static_cast<int>(n),
+                                         trkL_.data(), trkR_.data());
+
+        // 2. 4-band EQ and 3. per-channel VST3 inserts (channels only).
+        if (i < hem::ui::kMixerChannels) {
+            const auto st = glue_.strip(i);
+            auto& eq = chanEq_[k];
+            eq.set(st.eqHf, st.eqHmf, st.eqLmf, st.eqLf);
+            if (eq.active())
+                for (std::size_t s = 0; s < n; ++s)
+                    eq.processStereo(trkL_[s], trkR_[s]);
+            glue_.channelInserts(i).process(trkL_.data(), trkR_.data(),
+                                            static_cast<int>(n), tinfo);
+        }
+
+        // 4. Fader / pan ramp into the master sum; 5. post-fader Sends A/B.
+        for (std::size_t s = 0; s < n; ++s) {
+            const float fi = static_cast<float>(s);
+            const float gL = rampAt(m.l0, m.l1, invN, fi);
+            const float gR = rampAt(m.r0, m.r1, invN, fi);
+            const float oL = trkL_[s] * gL;
+            const float oR = trkR_[s] * gR;
+            tlBuf[2 * s    ] += oL;
+            tlBuf[2 * s + 1] += oR;
+            if (!sendZero) {
+                const float a = rampAt(sa0, sa1, invN, fi);
+                const float b = rampAt(sb0, sb1, invN, fi);
+                revSendL_[s] += oL * a;
+                revSendR_[s] += oR * a;
+                dlySendL_[s] += oL * b;
+                dlySendR_[s] += oR * b;
+            }
+        }
+        if (!sendZero) {
+            if (sa0 != 0.0f || sa1 != 0.0f) anyRevSend = true;
+            if (sb0 != 0.0f || sb1 != 0.0f) anyDlySend = true;
+        }
+    }
+
+    // Return-bus levels (follow their strip fader; silenced by a solo).
+    auto returnLevel = [&](int strip) noexcept {
+        const auto st = glue_.strip(strip);
+        if (st.mute || (anySolo_ && !st.solo)) return 0.0f;
+        return st.gain;
+    };
+    const float revRet = returnLevel(hem::ui::kMixerStripReverbReturn);
+    const float dlyRet = returnLevel(hem::ui::kMixerStripDelayReturn);
+    if (!haveBusPrev_) { prevReverbRet_ = revRet; prevDelayRet_ = dlyRet; }
+
+    // Reverb (Send A) return.
+    if (anyRevSend || reverb_.active()) {
+        for (std::size_t s = 0; s < n; ++s) {
+            float wL = 0.0f, wR = 0.0f;
+            reverb_.process(revSendL_[s], revSendR_[s], wL, wR);
+            const float g = rampAt(prevReverbRet_, revRet, invN, static_cast<float>(s));
+            tlBuf[2 * s    ] += wL * g;
+            tlBuf[2 * s + 1] += wR * g;
+        }
+    }
+    // Delay (Send B) return.
+    if (anyDlySend || delay_.active()) {
+        for (std::size_t s = 0; s < n; ++s) {
+            float wL = 0.0f, wR = 0.0f;
+            delay_.process(dlySendL_[s], dlySendR_[s], wL, wR);
+            const float g = rampAt(prevDelayRet_, dlyRet, invN, static_cast<float>(s));
+            tlBuf[2 * s    ] += wL * g;
+            tlBuf[2 * s + 1] += wR * g;
+        }
+    }
+    prevReverbRet_ = revRet;
+    prevDelayRet_  = dlyRet;
 }
 
 void AudioIo::stopVoices() noexcept {
@@ -233,13 +354,20 @@ void AudioIo::renderChunk(const float* inInterleaved, float* outInterleaved,
         mode_ == Mode::Live &&
         bus_.get(hem::ui::ParamId::TransportMetronome) >= 0.5f;
 
+    // Transport info for every VST3 chain this block (per-channel inserts
+    // in renderTracks and the master rack later).
+    hem::vst::TransportInfo tinfo;
+    tinfo.tempoBpm       = static_cast<double>(bpm);
+    tinfo.samplePosition = renderPos_;
+    tinfo.playing        = rolling;
+    tinfo.recording      = (state == hem::Transport::State::Recording);
+
     float* const tlBuf = tlScratch_.data();
     bool beatSoloedOut = false;
     {
         const auto tlPin = glue_.timeline().acquireSnapshot();
         const int mixed = buildTrackMix(*tlPin);
-        hem::Timeline::renderBlockFrom(*tlPin, renderPos_, static_cast<int>(n),
-                                       tlBuf, trackMix_.data(), mixed);
+        renderTracks(*tlPin, mixed, n, tinfo);
         bool anySolo = tlPin->anySolo;
         for (int i = 0; i < hem::ui::kMixerChannels && !anySolo; ++i)
             anySolo = glue_.strip(i).solo;
@@ -367,11 +495,6 @@ void AudioIo::renderChunk(const float* inInterleaved, float* outInterleaved,
     // Master VST3 insert rack (HEM Twin Bus, Step EQ, third-party effects)
     // over the whole block, in place. Empty / all-bypassed chains cost
     // nothing. Allocation-free and lock-free on the audio thread.
-    hem::vst::TransportInfo tinfo;
-    tinfo.tempoBpm       = static_cast<double>(bpm);
-    tinfo.samplePosition = renderPos_;
-    tinfo.playing        = rolling;
-    tinfo.recording      = (state == hem::Transport::State::Recording);
     glue_.masterInserts().process(chL_.data(), chR_.data(),
                                   static_cast<int>(n), tinfo);
 

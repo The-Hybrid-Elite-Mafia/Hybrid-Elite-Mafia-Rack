@@ -189,4 +189,46 @@ void Timeline::renderBlockFrom(const TimelineSnapshot& s,
     }
 }
 
+void Timeline::renderTrackPlanar(const TrackSnap& tr,
+                                 std::int64_t tlStart, int numFrames,
+                                 float* outL, float* outR) noexcept {
+    if (!outL || !outR || numFrames <= 0) return;
+    const auto nf = static_cast<std::size_t>(numFrames);
+    std::fill(outL, outL + nf, 0.0f);
+    std::fill(outR, outR + nf, 0.0f);
+
+    for (const auto& cot : tr.clips) {
+        const auto& pl  = cot.clip.placement();
+        const auto  src = cot.source.get();
+        if (!src || src->channels.empty()) continue;
+        if (pl.lengthSamples <= 0)         continue;
+
+        const std::int64_t clipEnd  = pl.timelineStartSamples + pl.lengthSamples;
+        const std::int64_t blockEnd = tlStart + numFrames;
+        if (clipEnd <= tlStart || pl.timelineStartSamples >= blockEnd)
+            continue;
+
+        const std::int64_t beg = std::max(tlStart, pl.timelineStartSamples);
+        const std::int64_t end = std::min(blockEnd, clipEnd);
+        const int srcCh        = src->numChannels;
+
+        for (std::int64_t t = beg; t < end; ++t) {
+            const std::int64_t srcIdx = cot.clip.timelineToSource(t);
+            if (srcIdx < 0 || srcIdx >= src->frames()) continue;
+
+            float sL, sR;
+            if (srcCh >= 2) {
+                sL = src->channels[0][static_cast<std::size_t>(srcIdx)];
+                sR = src->channels[1][static_cast<std::size_t>(srcIdx)];
+            } else {
+                sL = sR = src->channels[0][static_cast<std::size_t>(srcIdx)];
+            }
+            const float cg = cot.clip.gainAt(t);
+            const auto  oi = static_cast<std::size_t>(t - tlStart);
+            outL[oi] += sL * cg;
+            outR[oi] += sR * cg;
+        }
+    }
+}
+
 } // namespace hem

@@ -71,6 +71,15 @@ public:
     // an offline bounce builds its own glue and does not borrow these
     // plugin instances (they are not safe to run from two threads).
     hem::vst::InsertChain&       masterInserts()   noexcept { return masterInserts_; }
+    // Per-channel VST3 insert rack (6 slots each) for mixer channels
+    // 0..kMixerChannels-1 -- the Track Inspector's 6 slots edit the
+    // selected channel's chain, the Console Mixer strips the per-strip
+    // chain; both are the same object. The audio thread runs each in the
+    // per-channel mixer path. UI-thread edited, like masterInserts().
+    hem::vst::InsertChain&       channelInserts(int ch) noexcept {
+        const int c = (ch < 0) ? 0 : (ch >= kMixerChannels ? kMixerChannels - 1 : ch);
+        return channelInserts_[static_cast<std::size_t>(c)];
+    }
     hem::Timeline&               timeline()        noexcept { return timeline_; }
     const hem::Timeline&         timeline()  const noexcept { return timeline_; }
 
@@ -104,6 +113,12 @@ public:
         bool  mute  = false;
         bool  solo  = false;
         bool  phase = false;
+        float eqHf  = 0.0f;   // dB, 4-band parametric EQ
+        float eqHmf = 0.0f;
+        float eqLmf = 0.0f;
+        float eqLf  = 0.0f;
+        float auxA  = 0.0f;   // Send A (reverb) level 0..1
+        float auxB  = 0.0f;   // Send B (delay)  level 0..1
     };
     // Audio thread: strip 0..kMixerStrips-1 (see ControlManifest.hpp).
     StripParams strip(int s) const noexcept;
@@ -144,6 +159,12 @@ private:
         std::atomic<bool>  mute{false};
         std::atomic<bool>  solo{false};
         std::atomic<bool>  phase{false};
+        std::atomic<float> eqHf{0.0f};
+        std::atomic<float> eqHmf{0.0f};
+        std::atomic<float> eqLmf{0.0f};
+        std::atomic<float> eqLf{0.0f};
+        std::atomic<float> auxA{0.0f};
+        std::atomic<float> auxB{0.0f};
     };
     std::array<StripAtomics, kMixerStrips> strips_{};
 
@@ -165,6 +186,7 @@ private:
     std::atomic<float> physWoodDamp_{0.5f};
     std::atomic<int>   physMode_{0};
     hem::vst::InsertChain masterInserts_;
+    std::array<hem::vst::InsertChain, kMixerChannels> channelInserts_{};
 
     // Instrument Forge keyboard. kbSynth_ is driven only by the audio
     // thread; noteQ_ carries key edges from the UI thread. kbHeld_ and

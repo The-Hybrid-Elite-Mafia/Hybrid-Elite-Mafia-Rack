@@ -1146,6 +1146,85 @@ void gate_MasterRackInEngine(const ScanReport& scan) {
           "bypassed=" + std::to_string(bypPeak) + " dry=" + std::to_string(dryPeak));
 }
 
+// A real VST3 effect loaded into a per-CHANNEL insert rack must process
+// only that channel -- not the master, not a neighbouring channel.
+void gate_PerChannelInsertInEngine(const ScanReport& scan) {
+    const PluginDescription* gain = scan.findByName(fx::kGainName);
+    if (!gain) { check(false, "VST3 per-channel insert: gain fixture missing"); return; }
+
+    auto makeGlue = [&]() {
+        auto g = std::make_unique<hem::ui::EngineGlue>(static_cast<double>(kSr));
+        auto edit = g->editBeatPattern();
+        for (int lane = 0; lane < hem::midi::kDrumLanes; ++lane)
+            for (auto& st : edit->row(static_cast<hem::midi::DrumLane>(lane)).steps) st.on = false;
+        return g;
+    };
+    auto addSineAt = [&](hem::ui::EngineGlue& g, double freq) {
+        auto src = std::make_shared<hem::SourceBuffer>();
+        src->sampleRate = kSr; src->numChannels = 1;
+        src->channels.assign(1, std::vector<float>(static_cast<std::size_t>(kSr), 0.0f));
+        for (int i = 0; i < kSr; ++i)
+            src->channels[0][static_cast<std::size_t>(i)] = static_cast<float>(
+                0.3 * std::sin(2.0 * 3.14159265358979 * freq * i / kSr));
+        hem::ClipPlacement pl; pl.lengthSamples = kSr;
+        g.timeline().addClipToTrack(g.timeline().addTrack("S"), src, pl);
+    };
+    auto peakOf = [&](hem::ui::EngineGlue& g) {
+        hem::ui::ParamBus bus;
+        hem::audio::AudioIo io(kSr, 512, g, bus);
+        g.transport().setState(hem::Transport::State::Stopped);
+        g.transport().setPositionSamples(0);
+        bus.fire(hem::ui::ParamId::TransportPlay);
+        g.sync(bus);
+        std::vector<float> out(static_cast<std::size_t>(kSr) * 2);
+        io.process(nullptr, out.data(), kSr);
+        float p = 0.0f;
+        for (std::size_t i = 2 * 5000; i < out.size(); ++i) p = std::max(p, std::fabs(out[i]));
+        return p;
+    };
+
+    // One channel, one clip: the insert on channel 0 halves it at 0.25.
+    auto dry = makeGlue(); addSineAt(*dry, 220.0);
+    const float dryPeak = peakOf(*dry);
+
+    auto wet = makeGlue(); addSineAt(*wet, 220.0);
+    std::string err;
+    const bool loaded = wet->channelInserts(0).load(0, gain->modulePath, gain->classUid, err);
+    const float halfPeak = peakOf(*wet);
+
+    check(loaded && dryPeak > 0.2f && std::fabs(halfPeak / dryPeak - 0.5f) < 0.02f,
+          "VST3 per-channel insert: a plugin on channel 0 halves that channel at 0.5x",
+          "dry=" + std::to_string(dryPeak) + " wet=" + std::to_string(halfPeak));
+
+    // Two channels: loading the insert on channel 1 must NOT change channel
+    // 0. Measure channel 0 alone (channel 1 muted) with and without the
+    // channel-1 insert present.
+    auto twoA = makeGlue(); addSineAt(*twoA, 220.0); addSineAt(*twoA, 220.0);
+    auto twoB = makeGlue(); addSineAt(*twoB, 220.0); addSineAt(*twoB, 220.0);
+    std::string err2;
+    twoB->channelInserts(1).load(0, gain->modulePath, gain->classUid, err2);
+
+    auto ch0Only = [&](hem::ui::EngineGlue& g) {
+        hem::ui::ParamBus bus;
+        hem::audio::AudioIo io(kSr, 512, g, bus);
+        g.transport().setState(hem::Transport::State::Stopped);
+        g.transport().setPositionSamples(0);
+        bus.set(static_cast<hem::ui::ParamId>(mixerParam(1, hem::ui::MixerField::Mute)), 1.0f);
+        bus.fire(hem::ui::ParamId::TransportPlay);
+        g.sync(bus);
+        std::vector<float> out(static_cast<std::size_t>(kSr) * 2);
+        io.process(nullptr, out.data(), kSr);
+        float p = 0.0f;
+        for (std::size_t i = 2 * 5000; i < out.size(); ++i) p = std::max(p, std::fabs(out[i]));
+        return p;
+    };
+    const float ch0NoInsert   = ch0Only(*twoA);
+    const float ch0WithInsert = ch0Only(*twoB);
+    check(ch0NoInsert > 0.2f && std::fabs(ch0WithInsert / ch0NoInsert - 1.0f) < 0.02f,
+          "VST3 per-channel insert: a plugin on channel 1 does not touch channel 0",
+          "ch0=" + std::to_string(ch0NoInsert) + " ch0(+ch1 insert)=" + std::to_string(ch0WithInsert));
+}
+
 } // namespace
 
 void runVst3Gates() {
@@ -1159,6 +1238,7 @@ void runVst3Gates() {
     gate_InsertChain(scan);
     gate_InsertChainLive(scan);
     gate_MasterRackInEngine(scan);
+    gate_PerChannelInsertInEngine(scan);
 }
 
 } // namespace hem::test

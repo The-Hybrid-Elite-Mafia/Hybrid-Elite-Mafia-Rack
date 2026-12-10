@@ -5,7 +5,11 @@
 #include "ui/ParamBus.hpp"
 
 #include "daw/Timeline.hpp"
+#include "dsp/ChannelEq.hpp"
+#include "dsp/Delay.hpp"
 #include "dsp/Limiter.hpp"
+#include "dsp/Reverb.hpp"
+#include "vst/InsertChain.hpp"
 
 #include <array>
 #include <climits>
@@ -86,9 +90,15 @@ private:
     void renderChunk(const float* inInterleaved, float* outInterleaved,
                      std::size_t n) noexcept;   // n <= block_
     void resyncBeatClock(double stepSamples) noexcept;
-    // Work out this chunk's per-track gains from the snapshot and the
-    // mixer strips; returns how many tracks it filled.
+    // Work out this chunk's per-track gains and send levels from the
+    // snapshot and the mixer strips; returns how many tracks it filled.
     int  buildTrackMix(const hem::TimelineSnapshot& snap) noexcept;
+    // Per-channel mixer render: for each track, dry clips -> 4-band EQ ->
+    // per-channel VST3 inserts -> fader/pan -> Sends A/B, summed into
+    // tlScratch_ (interleaved), then the reverb and delay return buses
+    // mixed back in. Fills `n` frames starting at renderPos_.
+    void renderTracks(const hem::TimelineSnapshot& snap, int mixed,
+                      std::size_t n, const hem::vst::TransportInfo& tinfo) noexcept;
     void stopVoices() noexcept;
 
     double                 sr_;
@@ -103,6 +113,17 @@ private:
     // De-interleaved master-bus scratch for the insert rack, plus the
     // per-sample click and monitor gain held across the chain. Sized once.
     std::vector<float>     chL_, chR_, clickScratch_, monScratch_;
+    // Per-track dry scratch and the two send-bus accumulators (Send A ->
+    // reverb, Send B -> delay). Planar, sized block_, allocated once.
+    std::vector<float>     trkL_, trkR_;
+    std::vector<float>     revSendL_, revSendR_, dlySendL_, dlySendR_;
+
+    // Per-channel 4-band EQ (one per mixer channel) and the two return
+    // buses. Owned and run only by the audio thread; allocation happens
+    // in the constructor.
+    std::array<hem::dsp::ChannelEq, hem::ui::kMixerChannels> chanEq_{};
+    hem::dsp::Reverb       reverb_{};
+    hem::dsp::DelayReturn  delay_{};
 
     // Mixer gains: the value reached at the end of the previous chunk, so
     // each chunk ramps from there to the new target (no zipper noise).
@@ -111,9 +132,20 @@ private:
     std::array<float, kMixTracks>         prevL_{};
     std::array<float, kMixTracks>         prevR_{};
     std::array<bool,  kMixTracks>         havePrev_{};
+    // Per-track Send A / Send B levels (target this chunk, value at the end
+    // of the previous chunk) so sends ramp without zipper noise.
+    std::array<float, kMixTracks>         auxA_{};
+    std::array<float, kMixTracks>         auxB_{};
+    std::array<float, kMixTracks>         prevAuxA_{};
+    std::array<float, kMixTracks>         prevAuxB_{};
+    // "Something is soloed" for this chunk (tracks, channel strips or the
+    // beat bus): return buses are silenced when it holds and they are not
+    // themselves soloed.
+    bool                   anySolo_ = false;
     float                  prevBeatL_ = 0.0f, prevBeatR_ = 0.0f;
     float                  prevMaster_ = 0.0f;
     float                  prevMonitor_ = 1.0f;
+    float                  prevReverbRet_ = 0.0f, prevDelayRet_ = 0.0f;
     bool                   haveBusPrev_ = false;
 
     // Song position of the next frame to render. Follows the transport

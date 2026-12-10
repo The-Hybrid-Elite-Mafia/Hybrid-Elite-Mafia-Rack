@@ -22,5 +22,6 @@ void runBounceGates();
 void runLimiterGates();
 void runAsioGates();
 void runVst3Gates();
+void runMixerGates();
 
 } // namespace hem::test

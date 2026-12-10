@@ -1324,6 +1324,7 @@ int main() {
     hem::test::runLimiterGates();
     hem::test::runAsioGates();
     hem::test::runVst3Gates();
+    hem::test::runMixerGates();
 
     std::printf("---------------------------------------------------------------\n");
     std::printf("Results: %d passed, %d failed\n", g_passes, g_fails);
