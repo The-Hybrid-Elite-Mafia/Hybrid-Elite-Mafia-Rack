@@ -55,6 +55,48 @@ std::int64_t stepSampleAt(std::int64_t step, double stepSamples) noexcept {
     return static_cast<std::int64_t>(std::ceil(static_cast<double>(step) * stepSamples));
 }
 
+// Deterministic 0..1 hash of a step index and a salt. Pure -- the same
+// step always grooves the same way, so a bounce reproduces the live feel
+// bit for bit. No state, no heap: safe on the audio thread.
+float stepHash(std::int64_t step, std::uint64_t salt) noexcept {
+    std::uint64_t x = static_cast<std::uint64_t>(step) * 0x9E3779B97F4A7C15ULL + salt * 0xD1B54A32D192ED03ULL;
+    x ^= x >> 30; x *= 0xBF58476D1CE4E5B9ULL;
+    x ^= x >> 27; x *= 0x94D049BB133111EBULL;
+    x ^= x >> 31;
+    return static_cast<float>((x >> 40) & 0xFFFFFF) / 16777216.0f;   // 24-bit mantissa, [0,1)
+}
+
+// The groove the beat controls apply to one step: whether it fires, its
+// velocity, and how far (never earlier) its hit slips from the grid.
+struct StepGroove {
+    bool         play;
+    float        velocity;
+    std::int64_t offsetSamples;
+};
+
+StepGroove grooveFor(std::int64_t step, double stepSamples,
+                     float swing, float accent, float humanize, float probability) noexcept {
+    StepGroove g{true, 0.5f, 0};
+    // Probability: at 1.0 every step plays; lower rolls the dice per step.
+    if (probability < 0.999f)
+        g.play = stepHash(step, 1) < probability;
+    // Velocity: accent the quarter-note downbeats, humanize the rest a little.
+    float vel = 0.5f;
+    if ((step % 4) == 0) vel += accent * 0.45f;
+    if (humanize > 0.0f)  vel += (stepHash(step, 2) - 0.5f) * humanize * 0.3f;
+    g.velocity = std::clamp(vel, 0.05f, 1.0f);
+    // Swing: delay the odd 1/16s; 0.5 = straight, 0.75 = hard swing.
+    const float swingFrac = std::clamp((swing - 0.5f) / 0.25f, 0.0f, 1.0f);
+    double off = 0.0;
+    if ((step % 2) == 1) off += static_cast<double>(swingFrac) * stepSamples * 0.5;
+    // Humanize: push the hit a touch late (never early -> the clock stays
+    // monotonic), up to ~6% of a step.
+    if (humanize > 0.0f)
+        off += static_cast<double>(stepHash(step, 3)) * static_cast<double>(humanize) * 0.06 * stepSamples;
+    g.offsetSamples = static_cast<std::int64_t>(off);
+    return g;
+}
+
 } // namespace
 
 int AudioIo::buildTrackMix(const hem::TimelineSnapshot& snap) noexcept {
@@ -123,6 +165,12 @@ void AudioIo::renderChunk(const float* inInterleaved, float* outInterleaved,
     const float bpm = std::max(30.0f,
                                std::min(300.0f, bus_.get(hem::ui::ParamId::SessionBpm)));
     const double stepSamples = sr_ * 60.0 / static_cast<double>(bpm) / 4.0;  // 1/16
+
+    // Beat-groove controls (read once per chunk).
+    const float grooveSwing  = bus_.get(hem::ui::ParamId::Beat_Swing);
+    const float grooveAccent = bus_.get(hem::ui::ParamId::Beat_VelocityAccent);
+    const float grooveHuman  = bus_.get(hem::ui::ParamId::Beat_Humanize);
+    const float grooveProb   = bus_.get(hem::ui::ParamId::Beat_Probability);
 
     if (rolling) {
         if (!wasRolling_ || located || playhead != renderPos_) {
@@ -231,27 +279,36 @@ void AudioIo::renderChunk(const float* inInterleaved, float* outInterleaved,
             }
             while (now >= nextStepSample_ && nextStepSample_ < triggerEnd_) {
                 const auto step = static_cast<std::size_t>(nextStep_ % 32);
+                const StepGroove gv = grooveFor(nextStep_, stepSamples_,
+                                                grooveSwing, grooveAccent,
+                                                grooveHuman, grooveProb);
                 // Metronome: click every quarter note, accent on the bar.
+                // (A steady click is a timing reference -- the groove never
+                // moves it.)
                 if (metronomeOn && (nextStep_ % 4) == 0) {
                     clickFreq_   = (nextStep_ % 16) == 0 ? 2000.0f : 1000.0f;
                     clickPhase_  = 0.0f;
                     clickRemain_ = clickLen;
                 }
-                if (r808.steps[step].on) {
-                    glue_.sub808().trigger(55.0f, snap.physSubWeight,
-                                           snap.physHarmDrive, 0.5f);
-                }
-                if (rBanjo.steps[step].on) {
-                    glue_.karplus().pluck(220.0f, snap.physHarmDrive, 0.5f,
-                                          std::max(0.25f, snap.physTension));
-                }
-                if (rFiddle.steps[step].on) {
-                    // A chop: bowed for one step, then the bow lifts.
-                    glue_.bowed().bow(330.0f, snap.physTension, 0.5f);
-                    fiddleOffAt_ = stepSampleAt(nextStep_ + 1, stepSamples_);
+                if (gv.play) {
+                    if (r808.steps[step].on) {
+                        glue_.sub808().trigger(55.0f, snap.physSubWeight,
+                                               snap.physHarmDrive, 0.5f, gv.velocity);
+                    }
+                    if (rBanjo.steps[step].on) {
+                        glue_.karplus().pluck(220.0f, snap.physHarmDrive, 0.5f,
+                                              std::max(0.25f, snap.physTension), gv.velocity);
+                    }
+                    if (rFiddle.steps[step].on) {
+                        // A chop: bowed for one step, then the bow lifts.
+                        glue_.bowed().bow(330.0f, snap.physTension, 0.5f, gv.velocity);
+                        fiddleOffAt_ = stepSampleAt(nextStep_ + 1, stepSamples_);
+                    }
                 }
                 ++nextStep_;
-                nextStepSample_ = stepSampleAt(nextStep_, stepSamples_);
+                nextStepSample_ = stepSampleAt(nextStep_, stepSamples_)
+                                + grooveFor(nextStep_, stepSamples_, grooveSwing,
+                                            grooveAccent, grooveHuman, grooveProb).offsetSamples;
             }
         } else {
             fadeGain_ = std::max(0.0f, fadeGain_ - fadeStep_);

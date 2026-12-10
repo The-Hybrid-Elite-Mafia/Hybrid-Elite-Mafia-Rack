@@ -449,6 +449,9 @@ void gate_Engine_ReadsPerStripControls() {
         hem::ui::EngineGlue glue(48000.0);
         bus.set(mixerParam(kMixerStripBeatBus, MixerField::Fader), beatFader);
         bus.set(mixerParam(kMixerStripBeatBus, MixerField::Mute), beatMute ? 1.0f : 0.0f);
+        // Isolate the fader from the beat groove: plain 0.5 velocity, no
+        // accent (which would push the +5 dB case into the master limiter).
+        bus.set(ParamId::Beat_VelocityAccent, 0.0f);
         bus.fire(ParamId::TransportPlay);
         glue.sync(bus);
         hem::audio::AudioIo io(48000.0, 512, glue, bus);
@@ -600,6 +603,70 @@ void gate_Mixer_StripsShapeTheirOwnTrack() {
     check(worst >= 0.0f, "Mixer: 200 callbacks with moving faders and pans, no heap activity");
 }
 
+// The beat-groove knobs (Swing, Velocity Accent, Probability, Humanize)
+// used to be read by nothing. Each one must now change the beat audibly,
+// and the groove must be deterministic so a bounce reproduces the feel.
+void gate_Beat_GrooveControls() {
+    // One 808 hit on a chosen 1/16 step; 120 BPM => a step is 6000 samples.
+    auto renderStep = [](int onStep, auto setup) {
+        ParamBus bus;
+        hem::ui::EngineGlue glue(48000.0);
+        {
+            auto edit = glue.editBeatPattern();
+            for (int lane = 0; lane < hem::midi::kDrumLanes; ++lane)
+                for (auto& st : edit->row(static_cast<hem::midi::DrumLane>(lane)).steps) st.on = false;
+            edit->row(hem::midi::DrumLane::Deep808Sub).steps[static_cast<std::size_t>(onStep)].on = true;
+        }
+        setup(bus);
+        bus.fire(ParamId::TransportPlay);
+        glue.sync(bus);
+        hem::audio::AudioIo io(48000.0, 512, glue, bus);
+        std::vector<float> out(static_cast<std::size_t>(48000) * 2);
+        io.process(nullptr, out.data(), 48000);
+        return out;
+    };
+    auto firstSound = [](const std::vector<float>& v) -> std::int64_t {
+        for (std::size_t i = 0; i < v.size(); ++i)
+            if (std::fabs(v[i]) > 1e-4f) return static_cast<std::int64_t>(i / 2);
+        return -1;
+    };
+    auto peak = [](const std::vector<float>& v) {
+        float p = 0.0f; for (float s : v) p = std::max(p, std::fabs(s)); return p;
+    };
+
+    // Swing: an odd 1/16 (step 1) fires on the grid when straight, clearly
+    // later when swung. The limiter latency shifts both equally.
+    const auto straight = renderStep(1, [](ParamBus& b){ b.set(ParamId::Beat_Swing, 0.5f); });
+    const auto swung    = renderStep(1, [](ParamBus& b){ b.set(ParamId::Beat_Swing, 0.75f); });
+    const std::int64_t tStraight = firstSound(straight), tSwung = firstSound(swung);
+    check(tStraight >= 0 && tSwung - tStraight > 2000,
+          "Beat Swing: delays the off-beat 1/16 (straight ~6000, hard swing ~+3000 samples)",
+          "straight=" + std::to_string(tStraight) + " swung=" + std::to_string(tSwung));
+
+    // Velocity Accent: the downbeat (step 0) is louder with accent up.
+    const auto flat    = renderStep(0, [](ParamBus& b){ b.set(ParamId::Beat_VelocityAccent, 0.0f); });
+    const auto accented= renderStep(0, [](ParamBus& b){ b.set(ParamId::Beat_VelocityAccent, 1.0f); });
+    const float pf = peak(flat), pa = peak(accented);
+    check(pf > 0.01f && pa > pf * 1.4f,
+          "Beat Velocity Accent: raises the downbeat hit's level",
+          "flat=" + fmt(pf) + " accented=" + fmt(pa));
+
+    // Probability: 0 silences the beat, 1 always plays it.
+    const auto none = renderStep(0, [](ParamBus& b){ b.set(ParamId::Beat_Probability, 0.0f); });
+    const auto all  = renderStep(0, [](ParamBus& b){ b.set(ParamId::Beat_Probability, 1.0f); });
+    check(firstSound(none) == -1 && firstSound(all) >= 0,
+          "Beat Probability: 0% drops every hit, 100% keeps them",
+          "none peak=" + fmt(peak(none)));
+
+    // Humanize is deterministic: the same settings render identically, so a
+    // bounce matches the live performance.
+    const auto h1 = renderStep(0, [](ParamBus& b){ b.set(ParamId::Beat_Humanize, 1.0f); });
+    const auto h2 = renderStep(0, [](ParamBus& b){ b.set(ParamId::Beat_Humanize, 1.0f); });
+    const auto plain = renderStep(0, [](ParamBus& b){ b.set(ParamId::Beat_Humanize, 0.0f); });
+    check(h1 == h2 && h1 != plain,
+          "Beat Humanize: changes the feel but is reproducible (identical across renders)");
+}
+
 } // namespace
 
 void runControlGates() {
@@ -611,6 +678,7 @@ void runControlGates() {
     gate_Mixer_BanksAndInspector();
     gate_Renderer_ShowsTheValue();
     gate_Engine_ReadsPerStripControls();
+    gate_Beat_GrooveControls();
     gate_Mixer_StripsShapeTheirOwnTrack();
 }
 

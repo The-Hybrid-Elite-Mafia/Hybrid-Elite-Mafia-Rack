@@ -28,8 +28,10 @@ public:
     // shifts the exciter spectrum, tension in (0..kMaxTension] scales
     // delay-line length. Real-time safe: reuses storage sized by
     // setSampleRate().
+    // `velocity` (0..1) scales the pluck's loudness; the timbral args are
+    // unchanged by it.
     void pluck(float pitchHz, float brightness = 0.5f, float pickPosition = 0.5f,
-               float tension = 1.0f) noexcept;
+               float tension = 1.0f, float velocity = 1.0f) noexcept;
 
     bool  active() const noexcept { return active_; }
     float process() noexcept;
@@ -63,7 +65,8 @@ public:
     void setSampleRate(double sr);
 
     // Start bowing. Real-time safe: reuses storage sized by setSampleRate().
-    void bow(float pitchHz, float bowForce = 0.6f, float bowVelocity = 0.5f) noexcept;
+    void bow(float pitchHz, float bowForce = 0.6f, float bowVelocity = 0.5f,
+             float velocity = 1.0f) noexcept;
     // Lift the bow: the string stops being driven and its output fades
     // out over about kReleaseSeconds, after which the voice goes idle.
     static constexpr float kReleaseSeconds = 0.06f;
@@ -77,6 +80,7 @@ private:
     void reserveLines();
 
     double             sampleRate_ = 48000.0;
+    float              velocity_   = 1.0f;
     std::vector<float> upper_{};
     std::vector<float> lower_{};
     std::size_t        nutIdx_     = 0;
@@ -101,7 +105,7 @@ public:
 
     // Trigger an 808 note at `pitchHz` with sub weight (0..1) and drive (0..1).
     void trigger(float pitchHz, float subWeight = 0.8f, float drive = 0.3f,
-                 float pitchEnvAmount = 0.5f) noexcept;
+                 float pitchEnvAmount = 0.5f, float velocity = 1.0f) noexcept;
 
     bool  active() const noexcept { return active_; }
     float process() noexcept;

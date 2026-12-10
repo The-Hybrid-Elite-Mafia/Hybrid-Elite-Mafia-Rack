@@ -24,7 +24,9 @@ void KarplusStrong::reserveLines() {
     seed_.reserve(maxLen);
 }
 
-void KarplusStrong::pluck(float pitchHz, float brightness, float pickPosition, float tension) noexcept {
+void KarplusStrong::pluck(float pitchHz, float brightness, float pickPosition, float tension,
+                          float velocity) noexcept {
+    velocity = std::clamp(velocity, 0.0f, 1.0f);
     pitchHz = std::max(pitchHz, kMinPitchHz);
     tension = std::clamp(tension, 0.01f, kMaxTension);
     const double period = sampleRate_ / static_cast<double>(pitchHz) * static_cast<double>(tension);
@@ -42,7 +44,7 @@ void KarplusStrong::pluck(float pitchHz, float brightness, float pickPosition, f
     for (auto& s : seed_) s = dist(rng);
     for (std::size_t i = 0; i < len; ++i) {
         const std::size_t j = (i + pickOffset) % len;
-        line_[i] = 0.5f * (seed_[i] - seed_[j]);
+        line_[i] = 0.5f * (seed_[i] - seed_[j]) * velocity;
     }
 
     damping_   = 0.5f + 0.49f * brightness;   // bright strings decay slower per cycle
@@ -84,7 +86,8 @@ void BowedString::reserveLines() {
     lower_.reserve(maxLen);
 }
 
-void BowedString::bow(float pitchHz, float bowForce, float bowVelocity) noexcept {
+void BowedString::bow(float pitchHz, float bowForce, float bowVelocity, float velocity) noexcept {
+    velocity_ = std::clamp(velocity, 0.0f, 1.0f);
     pitchHz = std::max(pitchHz, kMinPitchHz);
     const double period = sampleRate_ / static_cast<double>(pitchHz);
     const std::size_t total = std::clamp<std::size_t>(
@@ -135,21 +138,22 @@ float BowedString::process() noexcept {
     if (releasing_) {
         releaseGain_ *= releaseCoeff_;
         if (releaseGain_ < 1.0e-4f) { active_ = false; releasing_ = false; return 0.0f; }
-        return bridgeIn * 0.5f * releaseGain_;
+        return bridgeIn * 0.5f * releaseGain_ * velocity_;
     }
-    return bridgeIn * 0.5f;
+    return bridgeIn * 0.5f * velocity_;
 }
 
 // ---- Sub808 ---------------------------------------------------------------
 
-void Sub808::trigger(float pitchHz, float subWeight, float drive, float pitchEnvAmount) noexcept {
+void Sub808::trigger(float pitchHz, float subWeight, float drive, float pitchEnvAmount,
+                     float velocity) noexcept {
     if (pitchHz <= 20.0f) pitchHz = 20.0f;
     pitchHz_     = pitchHz;
     pitchEnv_    = 1.0f;
     envAmount_   = std::clamp(pitchEnvAmount, 0.0f, 1.0f);
     drive_       = std::clamp(drive,          0.0f, 1.0f);
     subWeight_   = std::clamp(subWeight,      0.0f, 1.0f);
-    amp_         = 1.0f;
+    amp_         = std::clamp(velocity, 0.0f, 1.0f);
     ampDecay_    = 0.9994f;
     phase_       = 0.0f;
     active_      = true;
