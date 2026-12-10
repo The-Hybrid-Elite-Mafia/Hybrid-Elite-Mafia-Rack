@@ -519,6 +519,18 @@ void AudioIo::renderChunk(const float* inInterleaved, float* outInterleaved,
     renderPos_ += static_cast<std::int64_t>(n);
     if (rolling) {
         transport.advancePlayhead(static_cast<std::int64_t>(n));
+        // Loop: when the playhead passes the loop end, wrap it back into
+        // the region. The wrap is a locate the next block picks up, so the
+        // beat clock and voices resync through the normal locate path.
+        if (transport.loopActive()) {
+            const std::int64_t ls = transport.loopStart();
+            const std::int64_t le = transport.loopEnd();
+            const std::int64_t pos = transport.positionSamples();
+            if (pos >= le) {
+                const std::int64_t span = le - ls;
+                transport.setPositionSamples(ls + (pos - ls) % span);
+            }
+        }
     } else if (fadeGain_ <= 0.0f) {
         stopVoices();
     }

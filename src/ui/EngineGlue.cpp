@@ -3,6 +3,7 @@
 #include "core/DbHelpers.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <memory>
 
@@ -202,6 +203,27 @@ void EngineGlue::setStripSolo(int s, bool on) noexcept {
         strips_[static_cast<std::size_t>(s)].solo.store(on, std::memory_order_relaxed);
 }
 
+double EngineGlue::tapTempo(double nowSeconds) noexcept {
+    if (lastTapSec_ >= 0.0) {
+        const double dt = nowSeconds - lastTapSec_;
+        if (dt > 0.0 && dt <= kTapResetSeconds) {
+            const int idx = tapCount_ % static_cast<int>(tapIntervals_.size());
+            tapIntervals_[static_cast<std::size_t>(idx)] = dt;
+            ++tapCount_;
+        } else {
+            tapCount_ = 0;   // too long a gap: start a fresh series
+        }
+    }
+    lastTapSec_ = nowSeconds;
+    const int n = std::min(tapCount_, static_cast<int>(tapIntervals_.size()));
+    if (n <= 0) return 0.0;
+    double sum = 0.0;
+    for (int i = 0; i < n; ++i) sum += tapIntervals_[static_cast<std::size_t>(i)];
+    const double mean = sum / n;
+    if (mean <= 0.0) return 0.0;
+    return std::clamp(60.0 / mean, 30.0, 300.0);
+}
+
 void EngineGlue::sync(ParamBus& bus) {
     transport_.setBpm(bus.get(ParamId::SessionBpm));
     if (bus.consume(ParamId::TransportPlay))
@@ -215,6 +237,30 @@ void EngineGlue::sync(ParamBus& bus) {
         transport_.setState(hem::Transport::State::Paused);
     if (bus.consume(ParamId::TransportRecord))
         transport_.setState(hem::Transport::State::Recording);
+
+    // Tap tempo: each press sets the BPM from the recent tap spacing.
+    if (bus.consume(ParamId::TransportTapTempo)) {
+        const double nowSec = std::chrono::duration<double>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+        const double bpm = tapTempo(nowSec);
+        if (bpm > 0.0) {
+            bus.set(ParamId::SessionBpm, static_cast<float>(bpm));
+            transport_.setBpm(bpm);
+        }
+    }
+
+    // Loop: the toggle enables wrapping over the current song region (the
+    // timeline's end, or four bars when the timeline is empty).
+    const bool loopOn = bus.get(ParamId::TransportLoop) >= 0.5f;
+    transport_.setLoopEnabled(loopOn);
+    if (loopOn) {
+        std::int64_t end = timeline_.endSamples();
+        if (end <= 0) {
+            const double bpm = std::max(30.0, static_cast<double>(bus.get(ParamId::SessionBpm)));
+            end = static_cast<std::int64_t>(sr_ * (60.0 / bpm) * 16.0);  // 4 bars of 4/4
+        }
+        transport_.setLoopRegion(0, end);
+    }
 
     pullParams(bus);
 

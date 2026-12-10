@@ -195,6 +195,21 @@ private:
     hem::dsp::NoteEventQueue  noteQ_;
     std::array<bool, 128>     kbHeld_{};
     int                       octaveShift_ = 0;
+
+    // Tap tempo (UI thread). Each tap records a time in seconds; the BPM is
+    // the average of the recent inter-tap intervals. A gap longer than
+    // kTapResetSeconds starts a fresh series.
+    static constexpr double   kTapResetSeconds = 2.0;
+    double                    lastTapSec_ = -1.0;
+    std::array<double, 4>     tapIntervals_{};
+    int                       tapCount_   = 0;
+
+public:
+    // Register a tap at `nowSeconds` and return the BPM implied by the
+    // recent taps (0 if there are not yet two taps). Pure of wall-clock so
+    // it can be tested with controlled timestamps; sync() calls it with a
+    // steady-clock reading.
+    double tapTempo(double nowSeconds) noexcept;
 };
 
 } // namespace hem::ui

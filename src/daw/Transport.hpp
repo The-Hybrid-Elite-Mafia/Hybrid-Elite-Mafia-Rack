@@ -35,6 +35,22 @@ public:
     void setState(State s) noexcept  { state_.store(s, std::memory_order_release); }
     State state() const noexcept     { return state_.load(std::memory_order_acquire); }
 
+    // Loop region. When enabled and the playhead reaches loopEnd it wraps
+    // back to loopStart. Any thread may set these; the audio thread reads
+    // them once per block. A region is active only when enabled and
+    // loopEnd > loopStart.
+    void setLoopEnabled(bool on) noexcept { loopEnabled_.store(on, std::memory_order_release); }
+    bool loopEnabled() const noexcept     { return loopEnabled_.load(std::memory_order_acquire); }
+    void setLoopRegion(std::int64_t start, std::int64_t end) noexcept {
+        loopStart_.store(start < 0 ? 0 : start, std::memory_order_release);
+        loopEnd_.store(end   < 0 ? 0 : end,     std::memory_order_release);
+    }
+    std::int64_t loopStart() const noexcept { return loopStart_.load(std::memory_order_acquire); }
+    std::int64_t loopEnd()   const noexcept { return loopEnd_.load(std::memory_order_acquire); }
+    bool loopActive() const noexcept {
+        return loopEnabled() && loopEnd() > loopStart();
+    }
+
     // Locate: any thread. Takes effect at the audio thread's next block.
     void setPositionSamples(std::int64_t s) noexcept {
         pendingLocate_.store(s < 0 ? 0 : s, std::memory_order_release);
@@ -84,6 +100,9 @@ private:
     static constexpr std::int64_t kNoLocate = INT64_MIN;
     std::atomic<std::int64_t> positionSamples_{0};
     std::atomic<std::int64_t> pendingLocate_{kNoLocate};
+    std::atomic<bool>         loopEnabled_{false};
+    std::atomic<std::int64_t> loopStart_{0};
+    std::atomic<std::int64_t> loopEnd_{0};
 };
 
 } // namespace hem

@@ -404,6 +404,77 @@ void gate_Record_TakeLandsWhereRecordingStarted() {
           " frees=" + std::to_string(rig.heap.frees));
 }
 
+// Tap tempo: the BPM is the average of the inter-tap intervals, and a long
+// gap starts a fresh series.
+void gate_Transport_TapTempo() {
+    hem::ui::EngineGlue glue(static_cast<double>(kSr));
+    // Four taps 0.5 s apart -> 120 BPM.
+    glue.tapTempo(0.0);
+    glue.tapTempo(0.5);
+    glue.tapTempo(1.0);
+    const double bpm120 = glue.tapTempo(1.5);
+    check(std::fabs(bpm120 - 120.0) < 1.0,
+          "Tap tempo: taps 0.5 s apart set 120 BPM",
+          "bpm=" + std::to_string(bpm120));
+
+    // A long gap resets the series: the next pair sets a new tempo.
+    glue.tapTempo(30.0);                 // gap > 2 s -> series reset, no BPM yet
+    glue.tapTempo(30.3);                 // first interval of the new series
+    const double bpm200 = glue.tapTempo(30.6);  // 0.3 s -> 200 BPM
+    check(std::fabs(bpm200 - 200.0) < 2.0,
+          "Tap tempo: after a long gap a fresh 0.3 s series sets 200 BPM",
+          "bpm=" + std::to_string(bpm200));
+}
+
+// Loop: with the loop toggle on, the playhead wraps back inside the region
+// instead of running past its end.
+void gate_Transport_Loop() {
+    auto makeGlue = []() {
+        auto g = std::make_unique<hem::ui::EngineGlue>(static_cast<double>(kSr));
+        // One 1-second clip on track 0 defines the song length (loop end).
+        hem::ClipPlacement pl; pl.lengthSamples = kSr;
+        g->timeline().addClipToTrack(g->timeline().addTrack("S"),
+                                     source(kSr, true, 0.2f), pl);
+        return g;
+    };
+    const int frames = kSr + kSr / 2;   // 1.5 s of playback
+
+    auto looped = makeGlue();
+    {
+        hem::ui::ParamBus bus;
+        hem::audio::AudioIo io(kSr, 512, *looped, bus);
+        looped->transport().setState(hem::Transport::State::Stopped);
+        looped->transport().setPositionSamples(0);
+        bus.set(ParamId::TransportLoop, 1.0f);
+        bus.fire(ParamId::TransportPlay);
+        looped->sync(bus);
+        std::vector<float> out(static_cast<std::size_t>(frames) * 2);
+        io.process(nullptr, out.data(), frames);
+    }
+    const std::int64_t loopedPos = looped->transport().positionSamples();
+
+    auto straight = makeGlue();
+    {
+        hem::ui::ParamBus bus;
+        hem::audio::AudioIo io(kSr, 512, *straight, bus);
+        straight->transport().setState(hem::Transport::State::Stopped);
+        straight->transport().setPositionSamples(0);
+        bus.set(ParamId::TransportLoop, 0.0f);
+        bus.fire(ParamId::TransportPlay);
+        straight->sync(bus);
+        std::vector<float> out(static_cast<std::size_t>(frames) * 2);
+        io.process(nullptr, out.data(), frames);
+    }
+    const std::int64_t straightPos = straight->transport().positionSamples();
+
+    check(loopedPos > 0 && loopedPos < kSr,
+          "Loop: the playhead wraps back inside the 1 s loop region",
+          "loopedPos=" + std::to_string(loopedPos));
+    check(straightPos > kSr,
+          "Loop off: the playhead runs straight past the song end",
+          "straightPos=" + std::to_string(straightPos));
+}
+
 } // namespace
 
 void runTransportGates() {
@@ -414,6 +485,8 @@ void runTransportGates() {
     gate_BeatClock_LockedToSongPosition();
     gate_Metronome_OnTheBeat();
     gate_Record_TakeLandsWhereRecordingStarted();
+    gate_Transport_TapTempo();
+    gate_Transport_Loop();
 }
 
 } // namespace hem::test
