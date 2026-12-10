@@ -234,10 +234,11 @@ if(HEM_BUILD_TESTS)
     # Real VST3 plugins built from source for the VST3 host gates.
     hem_vst3_add_test_fixtures()
     add_dependencies(forge_verification
-        HemTestGain HemTestSynth HemTestCrash hem_vst3_probe
+        HemTestGain HemTestSynth HemTestCrash HemTestHang hem_vst3_probe
         HybridEliteMafia_RiffForgeStudio)
     set_property(SOURCE tests/gates_vst3.cpp APPEND PROPERTY COMPILE_DEFINITIONS
         "HEM_VST3_FIXTURE_DIR=\"${HEM_VST3_FIXTURE_DIR}\""
+        "HEM_VST3_HANG_DIR=\"${HEM_VST3_HANG_DIR}\""
         "HEM_VST3_PROBE_EXE=\"$<TARGET_FILE:hem_vst3_probe>\""
         "HEM_APP_EXE=\"$<TARGET_FILE:HybridEliteMafia_RiffForgeStudio>\"")
 

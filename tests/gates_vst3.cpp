@@ -45,6 +45,7 @@ constexpr int kBlock = 256;
 constexpr int kSr    = 48000;
 
 fs::path fixtureDir() { return fs::path(HEM_VST3_FIXTURE_DIR); }
+fs::path hangDir()    { return fs::path(HEM_VST3_HANG_DIR); }
 fs::path probeExe()   { return fs::path(HEM_VST3_PROBE_EXE); }
 fs::path appExe()     { return fs::path(HEM_APP_EXE); }
 fs::path workDir()    { return fixtureDir().parent_path() / "vst3_gate_work"; }
@@ -346,6 +347,44 @@ ScanReport gate_Scanner() {
               std::to_string(shipped.failures().size()));
 
     return first;
+}
+
+// A plugin that never returns from its factory request must be stopped by
+// the out-of-process probe's timeout: the parent reports a timeout, reaps
+// the killed child (waitpid after SIGKILL in the scanner), survives, and
+// goes on to list the good plugin in the same folder.
+void gate_ScanHangTimeout() {
+    ScanOptions hang;
+    hang.includeDefaultFolders = false;
+    hang.extraPaths      = {fixtureDir() / "HemTestGain.vst3",
+                            hangDir() / "HemTestHang.vst3"};
+    hang.probeExecutable = probeExe();
+    hang.probeTimeoutMs  = 4000;   // short, so the gate does not stall long
+
+    const std::uint64_t loadsA = hem::vst::pluginBinaryLoadCount();
+    const auto t0 = std::chrono::steady_clock::now();
+    const ScanReport r = hem::vst::scanVst3(hang);
+    const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - t0).count();
+    const std::uint64_t loadsB = hem::vst::pluginBinaryLoadCount();
+
+    const auto* hangMod = findModule(r, "HemTestHang");
+    const bool timedOut = hangMod != nullptr && !hangMod->loaded &&
+                          hangMod->error.find("did not finish loading") != std::string::npos;
+
+    check(timedOut,
+          "VST3 scan: a plugin that hangs on load is stopped by the probe timeout",
+          hangMod ? hangMod->error : "not found");
+    check(r.findByName(fx::kGainName) != nullptr && r.modules.size() == 2 &&
+              r.failures().size() == 1,
+          "VST3 scan: the hang does not stop the scan; the good plugin is still listed",
+          "modules " + std::to_string(r.modules.size()) + ", failed " +
+              std::to_string(r.failures().size()));
+    check(elapsedMs < 20000,
+          "VST3 scan: the hung probe is killed near its timeout, not left to run",
+          "elapsed " + std::to_string(elapsedMs) + " ms (timeout 4000 ms)");
+    check(loadsB == loadsA,
+          "VST3 scan: the hanging plugin's binary is never loaded inside the app itself");
 }
 
 // ---- Gain effect ------------------------------------------------------------
@@ -1229,6 +1268,7 @@ void gate_PerChannelInsertInEngine(const ScanReport& scan) {
 
 void runVst3Gates() {
     const ScanReport scan = gate_Scanner();
+    gate_ScanHangTimeout();
     gate_LoadErrors(scan);
     gate_GainEffect(scan);
     gate_LatencyAndMono(scan);

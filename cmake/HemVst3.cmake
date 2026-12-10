@@ -204,4 +204,20 @@ function(hem_vst3_add_test_fixtures)
     add_library(HemTestCrash MODULE
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/vst3/HemTestCrash.cpp)
     hem_vst3_bundle_layout(HemTestCrash)
+
+    # A module that never returns from its factory request, to prove the
+    # scanner's probe timeout kills and reaps a hung plugin. It lives in its
+    # own folder, away from the other fixtures, so the broad crash scan
+    # never stalls on it -- only the dedicated hang gate scans it, with a
+    # short timeout.
+    set(hang_root "${CMAKE_BINARY_DIR}/vst3_fixtures_hang")
+    set(HEM_VST3_HANG_DIR "${hang_root}" PARENT_SCOPE)
+    add_library(HemTestHang MODULE
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/vst3/HemTestHang.cpp)
+    set(hang_out "${hang_root}/HemTestHang.vst3/Contents/${arch_dir}/$<0:>")
+    set_target_properties(HemTestHang PROPERTIES
+        PREFIX "" OUTPUT_NAME "HemTestHang" SUFFIX "${binary_suffix}"
+        LIBRARY_OUTPUT_DIRECTORY "${hang_out}"
+        RUNTIME_OUTPUT_DIRECTORY "${hang_out}"
+        CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 endfunction()
