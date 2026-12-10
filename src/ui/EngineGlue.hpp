@@ -14,7 +14,9 @@
 
 #include <array>
 #include <atomic>
+#include <cstdint>
 #include <string>
+#include <vector>
 
 namespace hem::ui {
 
@@ -151,6 +153,15 @@ private:
     hem::dsp::BowedString        bowed_;
     hem::dsp::Sub808             sub808_;
     hem::ai::TagSet              aceTags_;
+    // Tags set by a preset that have no on-screen chip (e.g. the
+    // Instrumental-Only preset's "instrumental"/"no vocals"). The per-tick
+    // tag rebuild unions these with the chip-driven tags so a preset is not
+    // wiped on the next sync().
+    std::vector<std::string>     aceExtraTags_;
+    // Beat Forge "Generate Country-Trap" re-roll seed: each press advances it
+    // so the one-click generator makes a fresh country-trap variation rather
+    // than regenerating the identical default pattern.
+    std::uint32_t                beatGenSeed_ = 0xC0FFEEu;
     hem::Timeline                timeline_;
 
     struct StripAtomics {

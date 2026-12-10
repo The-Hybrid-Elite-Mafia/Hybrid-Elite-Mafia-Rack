@@ -24,6 +24,22 @@ hem::ai::ReleaseTaskRequest buildAceReleaseRequest(hem::ui::EngineGlue& glue,
 std::string launchAceTask(hem::ui::EngineGlue& glue, hem::ui::ParamBus& bus,
                           hem::ai::AceStepLocalBridge& bridge);
 
+// Consume the "Extract Audio to MIDI" triggers (the Riff Lab button
+// RiffRepair_ExtractAudioToMidi and the Piano Roll Piano_ExtractFromAudio
+// button): run the surgical Riff Repair chain (WSOLA quantize + TD-PSOLA
+// pitch-correct driven by the live Riff Lab knobs) on the first audio clip
+// of track 0, extract MIDI notes, and write a `.mid` into `projectDir`.
+// Returns a status line, or an empty string if neither trigger fired.
+std::string runRiffExtract(hem::ui::EngineGlue& glue, hem::ui::ParamBus& bus,
+                           const std::string& projectDir);
+
+// Consume the 1-Note Forger "Forge & Export .sfz pack" trigger
+// (OneNote_ForgeExportSfz): forge an .sfz+WAV instrument pack from the
+// first audio clip of track 0 into `projectDir`. Returns a status line, or
+// an empty string if the trigger did not fire.
+std::string runForgeExport(hem::ui::EngineGlue& glue, hem::ui::ParamBus& bus,
+                           const std::string& projectDir);
+
 // Consumes the top-strip file-op triggers (FileNew / FileSave / FileOpen /
 // FileImportStems / FileBounceMaster) from the ParamBus and performs
 // them against the live EngineGlue. Returns a short human-readable

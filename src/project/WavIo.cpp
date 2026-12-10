@@ -11,11 +11,14 @@ namespace hem::project {
 namespace {
 
 template <typename T>
-void writeLe(std::ofstream& f, T v) {
-    unsigned char buf[sizeof(T)];
+void putLe(std::vector<std::uint8_t>& out, T v) {
     for (std::size_t i = 0; i < sizeof(T); ++i)
-        buf[i] = static_cast<unsigned char>((static_cast<std::uint64_t>(v) >> (8 * i)) & 0xFF);
-    f.write(reinterpret_cast<const char*>(buf), sizeof(T));
+        out.push_back(static_cast<std::uint8_t>(
+            (static_cast<std::uint64_t>(v) >> (8 * i)) & 0xFF));
+}
+
+void putTag(std::vector<std::uint8_t>& out, const char tag[4]) {
+    out.insert(out.end(), tag, tag + 4);
 }
 
 template <typename T>
@@ -127,10 +130,11 @@ WavBuffer readWav(const std::string& path) {
     return out;
 }
 
-bool writeWav(const std::string& path, const WavBuffer& buf, WavFormat fmt) {
-    if (buf.numChannels <= 0 || buf.channels.empty()) return false;
+std::vector<std::uint8_t> buildWavBytes(const WavBuffer& buf, WavFormat fmt) {
+    std::vector<std::uint8_t> out;
+    if (buf.numChannels <= 0 || buf.channels.empty()) return out;
     const std::size_t frames = static_cast<std::size_t>(buf.numFrames());
-    for (const auto& c : buf.channels) if (c.size() != frames) return false;
+    for (const auto& c : buf.channels) if (c.size() != frames) return {};
 
     int bitsPerSample = 32;
     std::uint16_t audioFormat = 3;
@@ -145,43 +149,50 @@ bool writeWav(const std::string& path, const WavBuffer& buf, WavFormat fmt) {
     const std::uint32_t avgBps = srate * block;
     const std::uint32_t dataBytes = static_cast<std::uint32_t>(frames * block);
 
-    std::ofstream f(path, std::ios::binary);
-    if (!f) return false;
+    out.reserve(44 + dataBytes);
+    putTag(out, "RIFF");
+    putLe<std::uint32_t>(out, 36 + dataBytes);
+    putTag(out, "WAVE");
+    putTag(out, "fmt ");
+    putLe<std::uint32_t>(out, 16);
+    putLe<std::uint16_t>(out, audioFormat);
+    putLe<std::uint16_t>(out, numCh);
+    putLe<std::uint32_t>(out, srate);
+    putLe<std::uint32_t>(out, avgBps);
+    putLe<std::uint16_t>(out, block);
+    putLe<std::uint16_t>(out, static_cast<std::uint16_t>(bitsPerSample));
+    putTag(out, "data");
+    putLe<std::uint32_t>(out, dataBytes);
 
-    f.write("RIFF", 4);
-    writeLe<std::uint32_t>(f, 36 + dataBytes);
-    f.write("WAVE", 4);
-    f.write("fmt ", 4);
-    writeLe<std::uint32_t>(f, 16);
-    writeLe<std::uint16_t>(f, audioFormat);
-    writeLe<std::uint16_t>(f, numCh);
-    writeLe<std::uint32_t>(f, srate);
-    writeLe<std::uint32_t>(f, avgBps);
-    writeLe<std::uint16_t>(f, block);
-    writeLe<std::uint16_t>(f, static_cast<std::uint16_t>(bitsPerSample));
-    f.write("data", 4);
-    writeLe<std::uint32_t>(f, dataBytes);
-
-    std::vector<unsigned char> row(static_cast<std::size_t>(block));
+    unsigned char row[8];
     for (std::size_t i = 0; i < frames; ++i) {
         for (int c = 0; c < buf.numChannels; ++c) {
             const float s = buf.channels[static_cast<std::size_t>(c)][i];
-            const std::size_t off = static_cast<std::size_t>(c) * static_cast<std::size_t>(bitsPerSample / 8);
             if (audioFormat == 3) {
-                std::memcpy(row.data() + off, &s, 4);
+                std::memcpy(row, &s, 4);
+                out.insert(out.end(), row, row + 4);
             } else if (bitsPerSample == 16) {
                 int v = static_cast<int>(std::clamp(s, -1.0f, 1.0f) * 32767.0f);
-                row[off + 0] = static_cast<unsigned char>( v        & 0xFF);
-                row[off + 1] = static_cast<unsigned char>((v >>  8) & 0xFF);
+                out.push_back(static_cast<std::uint8_t>( v        & 0xFF));
+                out.push_back(static_cast<std::uint8_t>((v >>  8) & 0xFF));
             } else {
                 int v = static_cast<int>(std::clamp(s, -1.0f, 1.0f) * 8388607.0f);
-                row[off + 0] = static_cast<unsigned char>( v        & 0xFF);
-                row[off + 1] = static_cast<unsigned char>((v >>  8) & 0xFF);
-                row[off + 2] = static_cast<unsigned char>((v >> 16) & 0xFF);
+                out.push_back(static_cast<std::uint8_t>( v        & 0xFF));
+                out.push_back(static_cast<std::uint8_t>((v >>  8) & 0xFF));
+                out.push_back(static_cast<std::uint8_t>((v >> 16) & 0xFF));
             }
         }
-        f.write(reinterpret_cast<const char*>(row.data()), static_cast<std::streamsize>(block));
     }
+    return out;
+}
+
+bool writeWav(const std::string& path, const WavBuffer& buf, WavFormat fmt) {
+    const std::vector<std::uint8_t> bytes = buildWavBytes(buf, fmt);
+    if (bytes.empty()) return false;
+    std::ofstream f(path, std::ios::binary);
+    if (!f) return false;
+    f.write(reinterpret_cast<const char*>(bytes.data()),
+            static_cast<std::streamsize>(bytes.size()));
     return static_cast<bool>(f);
 }
 

@@ -3,6 +3,10 @@
 #include "ai/AceStepTags.hpp"
 #include "daw/Timeline.hpp"
 #include "daw/Transport.hpp"
+#include "dsp/RiffRepair.hpp"
+#include "instruments/OneNoteForger.hpp"
+#include "instruments/Sfz.hpp"
+#include "midi/MidiFile.hpp"
 #include "midi/PatternForge.hpp"
 #include "project/BounceEngine.hpp"
 #include "project/HemProject.hpp"
@@ -125,7 +129,108 @@ void restoreClipsIntoGlue(const HemProject& p, hem::ui::EngineGlue& glue,
     glue.timeline().assignTracksFrom(fresh);
 }
 
+// Mono-mix the first audio clip found on track `trackIdx`. Returns an
+// empty vector if the track or clip is missing.
+std::vector<float> firstClipMono(hem::ui::EngineGlue& glue, int trackIdx) {
+    auto& tl = glue.timeline();
+    if (trackIdx < 0 || trackIdx >= tl.numTracks()) return {};
+    for (const auto& cot : tl.track(trackIdx).clips()) {
+        const auto& src = cot.source;
+        if (!src || src->frames() == 0 || src->channels.empty()) continue;
+        const std::size_t n = static_cast<std::size_t>(src->frames());
+        std::vector<float> mono(n, 0.0f);
+        const int ch = src->numChannels > 0 ? src->numChannels : 1;
+        for (int c = 0; c < ch && c < static_cast<int>(src->channels.size()); ++c) {
+            const auto& data = src->channels[c];
+            const std::size_t m = std::min(n, data.size());
+            for (std::size_t i = 0; i < m; ++i) mono[i] += data[i];
+        }
+        if (ch > 1) {
+            const float inv = 1.0f / static_cast<float>(ch);
+            for (auto& v : mono) v *= inv;
+        }
+        return mono;
+    }
+    return {};
+}
+
+hem::dsp::RiffRepairParams riffParamsFromBus(hem::ui::ParamBus& bus) {
+    using P = hem::ui::ParamId;
+    hem::dsp::RiffRepairParams p;
+    p.transientSensitivity  = bus.get(P::RiffRepair_TransientSensitivity);
+    p.quantizeStrength      = bus.get(P::RiffRepair_WsolaQuantize);
+    p.swing                 = bus.get(P::RiffRepair_WsolaSwing);
+    p.speed                 = bus.get(P::RiffRepair_WsolaSpeed);
+    p.tuneSemitones         = bus.get(P::RiffRepair_TdPsolaTune);
+    p.keyScaleSnapAmount    = bus.get(P::RiffRepair_KeyScaleSnap);
+    p.pitchCorrectionAmount = bus.get(P::RiffRepair_PitchCorrectionAmount);
+    p.fineTuneCents         = bus.get(P::RiffRepair_FineTune);
+    p.formantLock           = bus.get(P::RiffRepair_TdPsolaFormantLock) >= 0.5f;
+    p.key                   = static_cast<int>(std::lround(bus.get(P::SessionKey)));
+    return p;
+}
+
 } // namespace
+
+std::string runRiffExtract(hem::ui::EngineGlue& glue, hem::ui::ParamBus& bus,
+                           const std::string& projectDir) {
+    const bool riffBtn  = bus.consume(hem::ui::ParamId::RiffRepair_ExtractAudioToMidi);
+    const bool pianoBtn = bus.consume(hem::ui::ParamId::Piano_ExtractFromAudio);
+    if (!riffBtn && !pianoBtn) return {};
+
+    const std::vector<float> mono = firstClipMono(glue, 0);
+    if (mono.empty())
+        return "[MIDI] Extract: no audio clip on track 1 to analyze.";
+
+    const double bpm = static_cast<double>(bus.get(hem::ui::ParamId::SessionBpm));
+    const hem::dsp::RiffRepairParams rp = riffParamsFromBus(bus);
+
+    hem::dsp::RiffRepair repair;
+    repair.init(glue.timeline().sampleRate());
+    const std::vector<hem::midi::Note> notes =
+        repair.extract(mono.data(), mono.size(), bpm, rp);
+
+    std::error_code ec;
+    std::filesystem::create_directories(projectDir, ec);
+    const std::string path = projectDir + "/" + timestampedName("extracted", ".mid");
+
+    hem::midi::MidiFile mf;
+    mf.setBpm(bpm);
+    for (const auto& n : notes) mf.addNote(n);
+    const bool ok = mf.writeToFile(path);
+
+    if (!ok)
+        return "[MIDI] Extract: wrote " + std::to_string(notes.size()) +
+               " note(s) but FAILED to save " + path;
+    return "[MIDI] Extracted " + std::to_string(notes.size()) +
+           " note(s) -> " + path;
+}
+
+std::string runForgeExport(hem::ui::EngineGlue& glue, hem::ui::ParamBus& bus,
+                           const std::string& projectDir) {
+    if (!bus.consume(hem::ui::ParamId::OneNote_ForgeExportSfz)) return {};
+
+    const std::vector<float> mono = firstClipMono(glue, 0);
+    if (mono.empty())
+        return "[FORGE] Export: no audio clip on track 1 to forge from.";
+
+    std::error_code ec;
+    const std::string outDir = projectDir + "/" + timestampedName("forged_pack", "");
+    std::filesystem::create_directories(outDir, ec);
+
+    hem::instruments::ForgedLayerInput layer;
+    layer.name        = "hem_forge";
+    layer.monoSamples = mono;
+    layer.sampleRate  = static_cast<int>(glue.timeline().sampleRate());
+
+    hem::instruments::OneNoteForger forger;
+    const auto res = forger.forge({layer}, outDir, "HEM_Forged_Instrument");
+    if (!res.ok)
+        return "[FORGE] Export FAILED (could not forge the clip).";
+    return "[FORGE] Forged " + std::to_string(res.regions.size()) +
+           " region(s), root " + std::to_string(res.detectedMidi) +
+           " (" + std::to_string(static_cast<int>(res.detectedHz)) + " Hz) -> " + outDir;
+}
 
 std::string dispatchFileCommands(hem::ui::EngineGlue& glue,
                                  hem::ui::ParamBus&   bus,
@@ -210,7 +315,16 @@ std::string dispatchFileCommands(hem::ui::EngineGlue& glue,
                " WAV(s) from " + projectDir;
     }
 
-    // ACE-Step: the Launch Arrangement Task button. Talks only to the
+    // Extract Audio to MIDI (Riff Lab + Piano Roll buttons).
+    if (std::string s = runRiffExtract(glue, bus, projectDir); !s.empty())
+        return s;
+
+    // 1-Note Forger: Forge & Export .sfz pack button.
+    if (std::string s = runForgeExport(glue, bus, projectDir); !s.empty())
+        return s;
+
+    // ACE-Step: the Launch Arrangement Task button (Tab 5) and the Riff Lab
+    // "Send Riff to Local ACE-Step" trigger (Tab 1). Both talk only to the
     // user's local ACE-Step 1.5 server at 127.0.0.1:8001; offline this
     // reports that the server could not be reached.
     hem::ai::AceStepLocalBridge aceBridge;
@@ -244,12 +358,31 @@ hem::ai::ReleaseTaskRequest buildAceReleaseRequest(hem::ui::EngineGlue& glue,
 
 std::string launchAceTask(hem::ui::EngineGlue& glue, hem::ui::ParamBus& bus,
                           hem::ai::AceStepLocalBridge& bridge) {
-    if (!bus.consume(hem::ui::ParamId::Ace_LaunchArrangementTask)) return {};
-    const hem::ai::ReleaseTaskRequest req = buildAceReleaseRequest(glue, bus);
+    const bool launch    = bus.consume(hem::ui::ParamId::Ace_LaunchArrangementTask);
+    const bool fromTrack = bus.consume(hem::ui::ParamId::AceStep_LaunchFromTrack);
+    if (!launch && !fromTrack) return {};
+
+    // The Tab-1 "Send Riff" trigger attaches track 1's riff as the source
+    // audio (reference for the arrangement); the Tab-5 Launch button sends
+    // the tag/lyric request on its own.
+    std::vector<std::uint8_t> srcWav;
+    if (fromTrack) {
+        const std::vector<float> mono = firstClipMono(glue, 0);
+        if (!mono.empty()) {
+            WavBuffer wb;
+            wb.sampleRate  = static_cast<int>(glue.timeline().sampleRate());
+            wb.numChannels = 1;
+            wb.channels    = {mono};
+            srcWav = buildWavBytes(wb, WavFormat::Pcm16);
+        }
+    }
+    const hem::ai::ReleaseTaskRequest req =
+        buildAceReleaseRequest(glue, bus, std::move(srcWav));
     const hem::ai::ReleaseTaskResponse resp = bridge.postReleaseTask(req);
+    const char* which = fromTrack ? "[ACE] Send Riff" : "[ACE] Arrangement task";
     if (resp.ok)
-        return "[ACE] Arrangement task queued (id " + resp.taskId + ")";
-    return "[ACE] Could not reach the local ACE-Step 1.5 server at " +
+        return std::string(which) + " queued (id " + resp.taskId + ")";
+    return std::string(which) + ": could not reach the local ACE-Step 1.5 server at " +
            bridge.host() + ":" + std::to_string(bridge.port());
 }
 

@@ -31,4 +31,9 @@ WavBuffer readWav(const std::string& path);
 // RIFF/WAVE writer. Uses little-endian layout, channel-interleaved.
 bool writeWav(const std::string& path, const WavBuffer& buf, WavFormat fmt = WavFormat::Float32);
 
+// Encode a WavBuffer to in-memory RIFF/WAVE bytes (same layout writeWav
+// puts on disk). Returns an empty vector if the buffer is malformed. Used
+// for the ACE-Step multipart upload, which needs the WAV as bytes.
+std::vector<std::uint8_t> buildWavBytes(const WavBuffer& buf, WavFormat fmt = WavFormat::Float32);
+
 } // namespace hem::project

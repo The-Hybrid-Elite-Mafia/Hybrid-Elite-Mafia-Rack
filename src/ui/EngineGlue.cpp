@@ -264,10 +264,9 @@ void EngineGlue::sync(ParamBus& bus) {
 
     pullParams(bus);
 
-    // ACE-Step tags: translate on/off chips into the TagSet.
-    aceTags_.clear();
+    // The ten style-tag chips, each paired with the tag text it emits.
     struct T { ParamId p; const char* tag; };
-    const T tags[] = {
+    static const T kChips[] = {
         {ParamId::Ace_TagCountryTrap,     "country trap crossover"},
         {ParamId::Ace_TagDeeringBanjo,    "Deering electric banjo"},
         {ParamId::Ace_TagSlideGuitar,     "acoustic slide guitar"},
@@ -279,16 +278,40 @@ void EngineGlue::sync(ParamBus& bus) {
         {ParamId::Ace_TagMaleLeadVocal,   "clean dry close-mic male lead vocal"},
         {ParamId::Ace_TagNoBackingVocals, "no backing vocals"},
     };
-    for (const auto& t : tags) {
-        if (bus.get(t.p) >= 0.5f) aceTags_.addTag(t.tag);
-    }
-    // Beat Forge: the one-click Country-Trap generator rebuilds the pattern.
-    if (bus.consume(ParamId::Beat_GenerateCountryTrap))
-        setBeatPattern(hem::midi::generateCountryTrapPattern());
 
-    if (bus.consume(ParamId::Ace_PresetCountryTrap))     aceTags_.loadPresetCountryTrap();
-    if (bus.consume(ParamId::Ace_PresetInstrumentalOnly)) aceTags_.loadPresetInstrumentalOnly();
-    if (bus.consume(ParamId::Ace_ClearTags))              aceTags_.clear();
+    // Presets act on the persistent chip + extra-tag state FIRST, so the
+    // rebuild below reflects them and the next sync() does not wipe them.
+    auto setChips = [&](std::initializer_list<bool> on) {
+        std::size_t i = 0;
+        for (bool v : on) { bus.set(kChips[i].p, v ? 1.0f : 0.0f); ++i; }
+    };
+    if (bus.consume(ParamId::Ace_PresetCountryTrap)) {
+        setChips({true, true, true, true, true, true, true, true, true, true});
+        aceExtraTags_.clear();
+    }
+    if (bus.consume(ParamId::Ace_PresetInstrumentalOnly)) {
+        // All instrument tags on, both vocal chips off, plus the two
+        // instrumental-only tags that have no chip of their own.
+        setChips({true, true, true, true, true, true, true, true, false, false});
+        aceExtraTags_ = {"instrumental", "no vocals"};
+    }
+    if (bus.consume(ParamId::Ace_ClearTags)) {
+        setChips({false, false, false, false, false, false, false, false, false, false});
+        aceExtraTags_.clear();
+    }
+
+    // Rebuild the live TagSet from the chips, then union the preset-only tags.
+    aceTags_.clear();
+    for (const auto& t : kChips)
+        if (bus.get(t.p) >= 0.5f) aceTags_.addTag(t.tag);
+    for (const auto& t : aceExtraTags_) aceTags_.addTag(t);
+
+    // Beat Forge: the one-click Country-Trap generator makes a fresh
+    // country-trap variation each press (advancing the re-roll seed).
+    if (bus.consume(ParamId::Beat_GenerateCountryTrap)) {
+        beatGenSeed_ = beatGenSeed_ * 1664525u + 1013904223u;  // LCG step
+        setBeatPattern(hem::midi::generateCountryTrapPattern(beatGenSeed_));
+    }
 
     syncKeyboard(bus);
 }

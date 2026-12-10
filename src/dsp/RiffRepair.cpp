@@ -1,0 +1,173 @@
+#include "dsp/RiffRepair.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+namespace hem::dsp {
+
+namespace {
+// Major and natural-minor scale degrees (semitone classes from the root).
+constexpr int kMajor[7] = {0, 2, 4, 5, 7, 9, 11};
+constexpr int kMinor[7] = {0, 2, 3, 5, 7, 8, 10};
+} // namespace
+
+int snapMidiToKey(int midi, int keyCode) noexcept {
+    keyCode = ((keyCode % 24) + 24) % 24;
+    const bool minor = keyCode >= 12;
+    const int  root  = minor ? keyCode - 12 : keyCode;
+    const int* scale = minor ? kMinor : kMajor;
+
+    const int pc = ((midi - root) % 12 + 12) % 12;
+    int best = 0, bestDist = 99;
+    for (int i = 0; i < 7; ++i) {
+        int d = std::abs(pc - scale[i]);
+        d = std::min(d, 12 - d);
+        if (d < bestDist) { bestDist = d; best = scale[i]; }
+    }
+    // Rebuild the absolute MIDI note in the nearest octave to the original.
+    // (midi - pc) is already aligned to the root pitch class; add the chosen
+    // scale degree only -- adding `root` again would double-count it.
+    const int baseNote = midi - pc + best;
+    int result = baseNote;
+    for (int c : {baseNote - 12, baseNote, baseNote + 12})
+        if (std::abs(c - midi) < std::abs(result - midi)) result = c;
+    return result;
+}
+
+void RiffRepair::init(double sampleRate) {
+    sr_ = (sampleRate > 0.0) ? sampleRate : 48000.0;
+    onset_.init(sr_);
+    wsola_.init(sr_);
+    psola_.init(sr_);
+    yin_.init(sr_, 2048);
+    toMidi_.init(sr_);
+}
+
+std::vector<std::int64_t> RiffRepair::onsets(const float* in, std::size_t n,
+                                             const RiffRepairParams& p) {
+    if (!in || n == 0) return {};
+    // Knob 0 -> few onsets (sensitivity 2.5), 1 -> many (sensitivity 1.05).
+    const float sens = 2.5f - 1.45f * std::clamp(p.transientSensitivity, 0.0f, 1.0f);
+    return onset_.detect(in, n, sens);
+}
+
+std::vector<float> RiffRepair::quantize(const float* in, std::size_t n, double bpm,
+                                        const RiffRepairParams& p) {
+    if (!in || n == 0) return {};
+    const float speed = std::clamp(p.speed, 0.25f, 4.0f);
+
+    // 1. Global time-stretch.
+    std::vector<float> work =
+        (std::fabs(speed - 1.0f) > 1.0e-4f) ? wsola_.process(in, n, speed)
+                                            : std::vector<float>(in, in + n);
+    if (work.empty()) return work;
+
+    const float strength = std::clamp(p.quantizeStrength, 0.0f, 1.0f);
+    if (strength <= 0.0f) return work;
+
+    // 2. Onset-align to the 1/16 grid.
+    const auto ons = onsets(work.data(), work.size(), p);
+    if (ons.empty()) return work;
+
+    const double step = sr_ * 60.0 / std::max(30.0, bpm) / 4.0;  // 1/16
+    const double swingFrac = std::clamp((p.swing - 0.5f) / 0.25f, 0.0f, 1.0f);
+
+    auto gridPos = [&](std::int64_t s) -> std::int64_t {
+        double k = std::floor(static_cast<double>(s) / step + 0.5);
+        if (k < 0.0) k = 0.0;
+        double g = k * step;
+        if ((static_cast<std::int64_t>(k) % 2) == 1) g += swingFrac * step * 0.5;
+        return static_cast<std::int64_t>(g);
+    };
+
+    // Segment boundaries: 0, each onset, end.
+    std::vector<std::int64_t> src;
+    src.reserve(ons.size() + 2);
+    src.push_back(0);
+    for (auto o : ons) if (o > 0 && o < static_cast<std::int64_t>(work.size())) src.push_back(o);
+    src.push_back(static_cast<std::int64_t>(work.size()));
+
+    // Target boundaries: boundary 0 stays at 0; each onset moves toward its
+    // grid point by `strength`; keep them strictly increasing.
+    std::vector<std::int64_t> dst(src.size());
+    dst[0] = 0;
+    for (std::size_t i = 1; i + 1 < src.size(); ++i) {
+        const std::int64_t g = gridPos(src[i]);
+        std::int64_t t = src[i] + static_cast<std::int64_t>(
+            strength * static_cast<float>(g - src[i]));
+        if (t < dst[i - 1] + 1) t = dst[i - 1] + 1;
+        dst[i] = t;
+    }
+    // Tail segment keeps its original length.
+    dst.back() = dst[dst.size() - 2] + (src.back() - src[src.size() - 2]);
+
+    // 3. Stretch each segment to its target length and concatenate.
+    std::vector<float> out;
+    out.reserve(static_cast<std::size_t>(dst.back()));
+    for (std::size_t i = 0; i + 1 < src.size(); ++i) {
+        const std::size_t srcLen = static_cast<std::size_t>(src[i + 1] - src[i]);
+        const std::size_t tgtLen = static_cast<std::size_t>(dst[i + 1] - dst[i]);
+        if (srcLen == 0) continue;
+        if (tgtLen == srcLen) {
+            out.insert(out.end(), work.begin() + src[i], work.begin() + src[i + 1]);
+        } else {
+            const float factor = std::clamp(
+                static_cast<float>(tgtLen) / static_cast<float>(srcLen), 0.25f, 4.0f);
+            auto seg = wsola_.process(work.data() + src[i], srcLen, factor);
+            out.insert(out.end(), seg.begin(), seg.end());
+        }
+    }
+    return out;
+}
+
+std::vector<float> RiffRepair::pitchCorrect(const float* in, std::size_t n,
+                                            const RiffRepairParams& p,
+                                            float& detectedHz, float& targetHz) {
+    detectedHz = -1.0f;
+    targetHz   = -1.0f;
+    if (!in || n == 0) return {};
+
+    // Detect the dominant pitch on the loudest 2048-sample window.
+    const std::size_t frame = 2048;
+    float bestRms = 0.0f;
+    std::size_t bestOff = 0;
+    for (std::size_t off = 0; off + frame <= n; off += frame / 2) {
+        double acc = 0.0;
+        for (std::size_t i = 0; i < frame; ++i) {
+            const double v = static_cast<double>(in[off + i]);
+            acc += v * v;
+        }
+        const float rms = static_cast<float>(std::sqrt(acc / frame));
+        if (rms > bestRms) { bestRms = rms; bestOff = off; }
+    }
+    if (n >= frame)
+        detectedHz = yin_.estimate(in + bestOff, frame);
+
+    float shift = p.tuneSemitones + p.fineTuneCents / 100.0f;
+    if (detectedHz > 0.0f) {
+        const int   midi   = static_cast<int>(std::lround(
+            69.0 + 12.0 * std::log2(static_cast<double>(detectedHz) / 440.0)));
+        const int   snapped = snapMidiToKey(midi, p.key);
+        const float toScale = static_cast<float>(snapped - midi);
+        shift += std::clamp(p.keyScaleSnapAmount, 0.0f, 1.0f) *
+                 std::clamp(p.pitchCorrectionAmount, 0.0f, 1.0f) * toScale;
+        targetHz = detectedHz * std::pow(2.0f, shift / 12.0f);
+    }
+
+    if (std::fabs(shift) < 1.0e-4f)
+        return std::vector<float>(in, in + n);
+    return psola_.shift(in, n, shift, p.formantLock);
+}
+
+std::vector<hem::midi::Note> RiffRepair::extract(const float* in, std::size_t n,
+                                                 double bpm, const RiffRepairParams& p) {
+    if (!in || n == 0) return {};
+    // Repair first (quantize timing, correct pitch), then extract.
+    std::vector<float> repaired = quantize(in, n, bpm, p);
+    float dHz = -1.0f, tHz = -1.0f;
+    repaired = pitchCorrect(repaired.data(), repaired.size(), p, dHz, tHz);
+    if (repaired.empty()) return {};
+    return toMidi_.extract(repaired.data(), repaired.size(), bpm);
+}
+
+} // namespace hem::dsp
