@@ -2,6 +2,7 @@
 
 #ifdef HEM_BUILD_UI
 
+#include "ui/ControlInput.hpp"
 #include "ui/HitTest.hpp"
 #include "ui/Theme.hpp"
 #include "audio/AudioIo.hpp"
@@ -33,7 +34,10 @@ struct App::Impl {
     hem::ui::Tab                currentTab = hem::ui::Tab::ArrangeRiffLab;
     std::unique_ptr<hem::audio::AudioIo> io;
     std::unique_ptr<hem::audio::MiniaudioBackend> backend;
+    hem::ui::ControlInput       input{bus};
     bool                        prevMouseDown = false;
+    bool                        prevRightDown = false;
+    double                      scrollNotches = 0.0;   // from the GLFW scroll callback
     std::string                 projectDir   = "./projects";
     std::string                 statusLine;
 };
@@ -68,6 +72,13 @@ bool App::init() {
     if (!impl_->window) { glfwTerminate(); return false; }
     glfwMakeContextCurrent(impl_->window);
     glfwSwapInterval(1);
+
+    // Installed before ImGui's backend, which chains to it.
+    glfwSetWindowUserPointer(impl_->window, impl_.get());
+    glfwSetScrollCallback(impl_->window, [](GLFWwindow* w, double, double dy) {
+        if (auto* self = static_cast<Impl*>(glfwGetWindowUserPointer(w)))
+            self->scrollNotches += dy;
+    });
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -138,19 +149,26 @@ int App::run() {
         const double cy = my * static_cast<double>(hem::ui::kCanvasHeight) /
                            static_cast<double>(winH ? winH : 1);
         const bool down = glfwGetMouseButton(impl_->window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
+        const bool rdown = glfwGetMouseButton(impl_->window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS;
+        hem::ui::PointerMods mods;
+        mods.fine = glfwGetKey(impl_->window, GLFW_KEY_LEFT_SHIFT)  == GLFW_PRESS ||
+                    glfwGetKey(impl_->window, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS;
         if (down && !impl_->prevMouseDown) {
-            const auto* hit = hem::ui::hitTest(impl_->currentTab,
-                                                static_cast<int>(cx),
-                                                static_cast<int>(cy));
-            if (hit) {
-                // Buttons fire; knobs/sliders toggle 0 <-> 1 for now.
-                // A future drag-to-rotate implementation will refine this.
-                const float cur = impl_->bus.get(hit->param);
-                impl_->bus.set(hit->param, (cur >= 0.5f) ? 0.0f : 1.0f);
-                impl_->bus.fire(hit->param);
-            }
+            impl_->input.press(impl_->currentTab, cx, cy, mods);
+        } else if (down) {
+            impl_->input.move(cx, cy, mods);
+        } else if (impl_->prevMouseDown) {
+            impl_->input.release();
         }
-        impl_->prevMouseDown = down;
+        // Right-click resets a knob/fader/slider to its default.
+        if (rdown && !impl_->prevRightDown)
+            impl_->input.resetToDefault(impl_->currentTab, cx, cy);
+        if (impl_->scrollNotches != 0.0) {
+            impl_->input.wheel(impl_->currentTab, cx, cy, impl_->scrollNotches, mods);
+            impl_->scrollNotches = 0.0;
+        }
+        impl_->prevMouseDown  = down;
+        impl_->prevRightDown  = rdown;
 
         // Draw: ImGui frame with the texture stretched over the viewport,
         // plus a thin status strip overlay.

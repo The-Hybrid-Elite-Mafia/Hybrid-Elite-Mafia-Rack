@@ -23,6 +23,7 @@ Timeline::Timeline(int sampleRate) : sampleRate_(sampleRate) {
 }
 
 int Timeline::addTrack(std::string name) {
+    if (numTracks() >= kMaxTracks) return -1;
     tracks_.emplace_back(std::move(name));
     rebuildSnapshot();
     return static_cast<int>(tracks_.size()) - 1;
@@ -96,59 +97,84 @@ void Timeline::renderBlock(std::int64_t tlStart, int numFrames,
     renderBlockFrom(*snap, tlStart, numFrames, outStereo);
 }
 
+namespace {
+
+// Add one track's clips into outStereo with gains ramping linearly from
+// (l0, r0) at frame 0 to (l1, r1) at frame numFrames.
+void mixTrack(const TrackSnap& tr, std::int64_t tlStart, int numFrames,
+              float* outStereo, const TrackMix& m) noexcept {
+    const float invN = 1.0f / static_cast<float>(numFrames);
+    const float dL = (m.l1 - m.l0) * invN;
+    const float dR = (m.r1 - m.r0) * invN;
+
+    for (const auto& cot : tr.clips) {
+        const auto& pl   = cot.clip.placement();
+        const auto  src  = cot.source.get();
+        if (!src || src->channels.empty())    continue;
+        if (pl.lengthSamples <= 0)            continue;
+
+        const std::int64_t clipEnd = pl.timelineStartSamples + pl.lengthSamples;
+        const std::int64_t blockEnd= tlStart + numFrames;
+        if (clipEnd <= tlStart || pl.timelineStartSamples >= blockEnd)
+            continue;
+
+        const std::int64_t beg = std::max(tlStart, pl.timelineStartSamples);
+        const std::int64_t end = std::min(blockEnd, clipEnd);
+        const int srcCh        = src->numChannels;
+
+        for (std::int64_t t = beg; t < end; ++t) {
+            const std::int64_t srcIdx = cot.clip.timelineToSource(t);
+            if (srcIdx < 0 || srcIdx >= src->frames()) continue;
+
+            float sL, sR;
+            if (srcCh >= 2) {
+                sL = src->channels[0][static_cast<std::size_t>(srcIdx)];
+                sR = src->channels[1][static_cast<std::size_t>(srcIdx)];
+            } else {
+                sL = sR = src->channels[0][static_cast<std::size_t>(srcIdx)];
+            }
+            const float cg = cot.clip.gainAt(t);
+            const int   oi = static_cast<int>(t - tlStart);
+            const float fi = static_cast<float>(oi);
+            const float gL = (m.l0 == m.l1) ? m.l0 : m.l0 + dL * fi;
+            const float gR = (m.r0 == m.r1) ? m.r0 : m.r0 + dR * fi;
+            outStereo[2 * oi    ] += sL * cg * gL;
+            outStereo[2 * oi + 1] += sR * cg * gR;
+        }
+    }
+}
+
+} // namespace
+
 void Timeline::renderBlockFrom(const TimelineSnapshot& s,
                                std::int64_t tlStart, int numFrames,
                                float* outStereo) noexcept {
     if (!outStereo || numFrames <= 0) return;
-    for (int i = 0; i < numFrames; ++i) {
-        outStereo[2 * i    ] = 0.0f;
-        outStereo[2 * i + 1] = 0.0f;
-    }
+    std::fill(outStereo, outStereo + 2 * numFrames, 0.0f);
     const bool soloing = s.anySolo;
 
     for (const auto& tr : s.tracks) {
         if (tr.mute)             continue;
         if (soloing && !tr.solo) continue;
+        TrackMix m;
+        panGains(tr.pan, tr.gain, m.l0, m.r0);
+        m.l1 = m.l0;
+        m.r1 = m.r0;
+        mixTrack(tr, tlStart, numFrames, outStereo, m);
+    }
+}
 
-        const float g   = tr.gain;
-        const float pan = std::clamp(tr.pan, -1.0f, 1.0f);
-        // Equal-power pan.
-        const float ang = (pan + 1.0f) * 0.25f * 3.14159265358979f;
-        const float gL  = std::cos(ang) * g;
-        const float gR  = std::sin(ang) * g;
-
-        for (const auto& cot : tr.clips) {
-            const auto& pl   = cot.clip.placement();
-            const auto  src  = cot.source.get();
-            if (!src || src->channels.empty())    continue;
-            if (pl.lengthSamples <= 0)            continue;
-
-            const std::int64_t clipEnd = pl.timelineStartSamples + pl.lengthSamples;
-            const std::int64_t blockEnd= tlStart + numFrames;
-            if (clipEnd <= tlStart || pl.timelineStartSamples >= blockEnd)
-                continue;
-
-            const std::int64_t beg = std::max(tlStart, pl.timelineStartSamples);
-            const std::int64_t end = std::min(blockEnd, clipEnd);
-            const int srcCh        = src->numChannels;
-
-            for (std::int64_t t = beg; t < end; ++t) {
-                const std::int64_t srcIdx = cot.clip.timelineToSource(t);
-                if (srcIdx < 0 || srcIdx >= src->frames()) continue;
-
-                float sL, sR;
-                if (srcCh >= 2) {
-                    sL = src->channels[0][static_cast<std::size_t>(srcIdx)];
-                    sR = src->channels[1][static_cast<std::size_t>(srcIdx)];
-                } else {
-                    sL = sR = src->channels[0][static_cast<std::size_t>(srcIdx)];
-                }
-                const float cg = cot.clip.gainAt(t);
-                const int   oi = static_cast<int>(t - tlStart);
-                outStereo[2 * oi    ] += sL * cg * gL;
-                outStereo[2 * oi + 1] += sR * cg * gR;
-            }
-        }
+void Timeline::renderBlockFrom(const TimelineSnapshot& s,
+                               std::int64_t tlStart, int numFrames,
+                               float* outStereo,
+                               const TrackMix* mix, int mixCount) noexcept {
+    if (!outStereo || numFrames <= 0) return;
+    std::fill(outStereo, outStereo + 2 * numFrames, 0.0f);
+    const int n = std::min(static_cast<int>(s.tracks.size()), mixCount);
+    for (int i = 0; i < n; ++i) {
+        const TrackMix& m = mix[i];
+        if (m.l0 == 0.0f && m.r0 == 0.0f && m.l1 == 0.0f && m.r1 == 0.0f) continue;
+        mixTrack(s.tracks[static_cast<std::size_t>(i)], tlStart, numFrames, outStereo, m);
     }
 }
 

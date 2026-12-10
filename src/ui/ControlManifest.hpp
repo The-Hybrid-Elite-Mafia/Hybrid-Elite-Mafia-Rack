@@ -48,6 +48,8 @@ enum class Accent : int { Cyan = 0, Amber = 1, Green = 2, White = 3 };
 // Every DSP parameter a control can drive. Each enum value is the stable
 // contract between the UI and the engine; new params are appended only.
 enum class ParamId : int {
+    None = -1,
+
     // Transport / project
     TransportPlay = 0,
     TransportStop = 1,
@@ -59,6 +61,7 @@ enum class ParamId : int {
     SessionBpm = 7,
     SessionKey = 8,
     SessionGrid = 9,
+    Session_SelectedTrack = 10,   // which track the Tab 1 inspector shows
 
     // Project file actions
     FileNew  = 20,
@@ -79,12 +82,12 @@ enum class ParamId : int {
     RiffRepair_FineTune             = 107,
     RiffRepair_PitchCorrectionAmount= 108,
     RiffRepair_ExtractAudioToMidi   = 109,
-    Track_SendA_Reverb              = 120,
-    Track_SendB_Delay               = 121,
+    // The inspector's send / mute / solo / phase controls are views of the
+    // selected track's mixer strip: see mixerParam() below.
     Track_MasterFader               = 122,
-    Track_Mute                      = 123,
-    Track_Solo                      = 124,
-    Track_PhaseInvert               = 125,
+    // Record arm of the selected track. ParamBus forwards reads and writes
+    // to mixerParam(selected track, MixerField::RecArm), so this and the
+    // Mixer tab's arm button are one switch.
     Track_RecordArm                 = 132,
     Track_Vst3Slot1                 = 126,
     Track_Vst3Slot2                 = 127,
@@ -95,18 +98,9 @@ enum class ParamId : int {
     AceStep_LaunchFromTrack         = 140,
 
     // ---- Tab 2 Console Mixer ----
-    Mixer_BankSelect                = 200,
-    Mixer_ChannelGain               = 201,
-    Mixer_ChannelPan                = 202,
-    Mixer_ChannelFader              = 203,
-    Mixer_ChannelMute               = 204,
-    Mixer_ChannelSolo               = 205,
-    Mixer_EqHf                      = 210,
-    Mixer_EqHmf                     = 211,
-    Mixer_EqLmf                     = 212,
-    Mixer_EqLf                      = 213,
-    Mixer_AuxSendA                  = 220,
-    Mixer_AuxSendB                  = 221,
+    // Per-strip parameters (gain, pan, EQ, sends, fader, ...) are one
+    // ParamId per strip per field: see mixerParam() below.
+    Mixer_BankSelect                = 200,   // 0..4: which 8 strips are shown
     Master_StereoWidth              = 230,
     Master_MonitorLevel             = 231,
     Master_Polarity                 = 232,
@@ -139,9 +133,7 @@ enum class ParamId : int {
     Phys_SubSaturation              = 338,
     Phys_GlideTime                  = 339,
     Phys_WoodDamping                = 340,
-    Phys_ModePlucked                = 341,
-    Phys_ModeBowed                  = 342,
-    Phys_Mode808                    = 343,
+    Phys_Mode                       = 341,   // 0 plucked, 1 bowed, 2 808
     Keyboard_OctaveMinus            = 350,
     Keyboard_OctavePlus             = 351,
     Keyboard_Pitch                  = 352,
@@ -150,11 +142,8 @@ enum class ParamId : int {
     Keyboard_ScaleLock              = 355,
 
     // ---- Tab 4 Beat & Piano Roll ----
-    Beat_Step                       = 400,  // base id -- offset by (lane*32+step)
-    Beat_RowMute                    = 500,
-    Beat_RowSolo                    = 501,
-    Beat_RowVolume                  = 502,
-    Beat_RowPitch                   = 503,
+    // Step pads and per-lane row controls are one ParamId each: see
+    // beatStepParam() and beatRowParam() below.
     Beat_Swing                      = 510,
     Beat_VelocityAccent             = 511,
     Beat_RollFlam                   = 512,
@@ -167,9 +156,7 @@ enum class ParamId : int {
     Piano_Strum                     = 521,
     Piano_Humanize                  = 522,
     Piano_Swing                     = 523,
-    Piano_Draw                      = 524,
-    Piano_Erase                     = 525,
-    Piano_Chord                     = 526,
+    Piano_Tool                      = 524,   // 0 draw, 1 erase, 2 chord
     Piano_Velocity                  = 527,
     Piano_Arpeggiator               = 528,
     Piano_ExtractFromAudio          = 529,
@@ -224,6 +211,117 @@ enum class ParamId : int {
     Ace_ImportAllStems              = 656,
 };
 
+// ---- Parameter families: one ParamId per instance -------------------------
+//
+// A mixer strip, a beat lane, a step pad and a piano key each own their
+// values, so two strips can never share a fader.
+
+// Mixer strips 0..31 are the timeline tracks; then the buses.
+inline constexpr int kMixerChannels          = 32;
+inline constexpr int kMixerStripBeatBus      = 32;   // Beat Forge sum
+inline constexpr int kMixerStripReverbReturn = 33;   // Send A return
+inline constexpr int kMixerStripDelayReturn  = 34;   // Send B return
+inline constexpr int kMixerStrips            = 35;
+inline constexpr int kMixerVisibleStrips     = 8;
+inline constexpr int kMixerBanks             = 5;
+
+enum class MixerField : int {
+    Gain = 0, Pan, Fader, Mute, Solo, Phase, RecArm,
+    EqHf, EqHmf, EqLmf, EqLf, AuxA, AuxB,
+    Count
+};
+
+inline constexpr int kMixerParamBase   = 1000;
+inline constexpr int kMixerParamStride = 16;
+
+constexpr ParamId mixerParam(int strip, MixerField f) noexcept {
+    return static_cast<ParamId>(kMixerParamBase + strip * kMixerParamStride
+                                + static_cast<int>(f));
+}
+constexpr bool isMixerParam(ParamId p) noexcept {
+    const int i = static_cast<int>(p) - kMixerParamBase;
+    return i >= 0 && i < kMixerStrips * kMixerParamStride
+        && (i % kMixerParamStride) < static_cast<int>(MixerField::Count);
+}
+constexpr int mixerStripOf(ParamId p) noexcept {
+    return (static_cast<int>(p) - kMixerParamBase) / kMixerParamStride;
+}
+constexpr MixerField mixerFieldOf(ParamId p) noexcept {
+    return static_cast<MixerField>((static_cast<int>(p) - kMixerParamBase)
+                                   % kMixerParamStride);
+}
+
+inline constexpr int kBeatLanes = 5;
+inline constexpr int kBeatSteps = 32;
+
+enum class BeatRowField : int { Mute = 0, Solo, Volume, Pitch, Count };
+
+inline constexpr int kBeatRowParamBase  = 1600;
+inline constexpr int kBeatStepParamBase = 1700;
+
+constexpr ParamId beatRowParam(int lane, BeatRowField f) noexcept {
+    return static_cast<ParamId>(kBeatRowParamBase
+                                + lane * static_cast<int>(BeatRowField::Count)
+                                + static_cast<int>(f));
+}
+constexpr bool isBeatRowParam(ParamId p) noexcept {
+    const int i = static_cast<int>(p) - kBeatRowParamBase;
+    return i >= 0 && i < kBeatLanes * static_cast<int>(BeatRowField::Count);
+}
+constexpr BeatRowField beatRowFieldOf(ParamId p) noexcept {
+    return static_cast<BeatRowField>((static_cast<int>(p) - kBeatRowParamBase)
+                                     % static_cast<int>(BeatRowField::Count));
+}
+constexpr ParamId beatStepParam(int lane, int step) noexcept {
+    return static_cast<ParamId>(kBeatStepParamBase + lane * kBeatSteps + step);
+}
+constexpr bool isBeatStepParam(ParamId p) noexcept {
+    const int i = static_cast<int>(p) - kBeatStepParamBase;
+    return i >= 0 && i < kBeatLanes * kBeatSteps;
+}
+
+// On-screen keyboard: one gate per MIDI note. The 49 keys span C1..C5.
+inline constexpr int kKeyboardKeyParamBase = 1900;
+inline constexpr int kKeyboardLowNote      = 24;   // C1
+inline constexpr int kKeyboardHighNote     = 72;   // C5
+
+constexpr ParamId keyboardKeyParam(int midiNote) noexcept {
+    return static_cast<ParamId>(kKeyboardKeyParamBase + midiNote);
+}
+constexpr bool isKeyboardKeyParam(ParamId p) noexcept {
+    const int i = static_cast<int>(p) - kKeyboardKeyParamBase;
+    return i >= 0 && i < 128;
+}
+
+// ---- What a parameter is and what values it can take ----------------------
+
+enum class ParamType : int {
+    Trigger,     // momentary: one press = one event
+    Toggle,      // latching on/off
+    Continuous,  // any value in [min, max]
+    Stepped,     // whole steps of `step` in [min, max]
+    Radio,       // one of several buttons sets it to that button's value
+    Gate,        // on while held (piano keys)
+};
+
+struct ParamSpec {
+    ParamType type       = ParamType::Trigger;
+    float     min        = 0.0f;
+    float     max        = 1.0f;
+    float     def        = 0.0f;
+    float     step       = 0.0f;    // Stepped only
+    bool      springBack = false;   // returns to `def` on release (pitch wheel)
+    bool      known      = false;   // false: this ParamId has no definition
+};
+
+// The definition of every parameter. `known` is false for ids that do
+// not exist.
+ParamSpec paramSpec(ParamId p) noexcept;
+
+// Knob/fader position 0..1 <-> parameter value (clamped, stepped).
+float toNormalized  (const ParamSpec& s, float value)      noexcept;
+float fromNormalized(const ParamSpec& s, float normalized) noexcept;
+
 struct Rect {
     int x = 0, y = 0, w = 0, h = 0;
     bool overlaps(const Rect& o) const noexcept {
@@ -232,14 +330,63 @@ struct Rect {
     bool insideCanvas() const noexcept;
 };
 
+// Special values of ControlDecl::slot.
+inline constexpr int kSlotNone          = -1;
+inline constexpr int kSlotSelectedTrack = -2;
+
 struct ControlDecl {
     Tab              tab;
     std::string_view name;
     Rect             rect;
     SpriteKind       sprite;
     Accent           accent;
+    // The parameter this control drives. For a mixer-strip control this
+    // names the field (as strip 0's id) and `slot` says which strip.
     ParamId          param;
+    // kSlotNone: `param` is used as is. 0..7: the n-th visible mixer strip
+    // of the selected bank. kSlotSelectedTrack: the track selected in the
+    // Tab 1 inspector.
+    int              slot  = kSlotNone;
+    // Radio buttons: the value this button selects.
+    float            value = 0.0f;
 };
+
+// How a control reacts to the mouse.
+enum class ControlKind : int {
+    None,         // not interactive (misconfigured or currently unbound)
+    Momentary,    // fires its trigger on press
+    Toggle,       // flips on press
+    Radio,        // selects its value on press
+    Cycle,        // steps to the next value on press, wrapping
+    Gate,         // on while held
+    Knob,         // vertical drag, relative
+    FaderVert,    // vertical drag, cap follows the pointer
+    SliderHoriz,  // horizontal drag, cap follows the pointer
+};
+
+// A fader cap's length along its travel, in canvas pixels. Drawing and
+// dragging both use controlTravelPx(), so the cap stays under the pointer.
+inline constexpr int kFaderCapLength  = 28;   // vertical faders
+inline constexpr int kSliderCapLength = 16;   // horizontal sliders
+inline constexpr int kKnobTravelPx    = 200;  // vertical drag for a full sweep
+
+class ParamBus;
+
+// The parameter a control drives right now (mixer bank and track
+// selection applied). ParamId::None if the control is unbound, e.g. a
+// strip slot beyond the last bus.
+ParamId     resolveParam(const ControlDecl& c, const ParamBus& bus) noexcept;
+ControlKind controlKind (const ControlDecl& c) noexcept;
+
+// Pointer distance, in canvas pixels, that sweeps a knob, fader or slider
+// from its minimum to its maximum. 0 for every other kind.
+int controlTravelPx(const ControlDecl& c) noexcept;
+
+// White/black on-screen key index -> MIDI note (C1 = white 0).
+int whiteKeyNote(int whiteIndex) noexcept;
+// `spot` counts black-key positions the same way the white keys are
+// counted (the gap after white key `spot`); -1 if there is no black key.
+int blackKeyNote(int spot) noexcept;
 
 // All the interactive controls across all 5 tabs. Every entry has a real
 // DSP param binding. Verified by forge_verification.

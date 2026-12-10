@@ -17,5 +17,6 @@ inline void check(bool condition, const char* name, const std::string& detail = 
 // Gate groups defined in their own translation units.
 void runRealtimeGates();
 void runTransportGates();
+void runControlGates();
 
 } // namespace hem::test

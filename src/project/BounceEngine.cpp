@@ -20,6 +20,9 @@ namespace {
 using Prepare = std::function<void(hem::ui::EngineGlue&)>;
 
 void silenceBeatLanes(hem::ui::EngineGlue& g, int keepLane) {
+    // A stem is one source on its own: the solo buttons of the live mix
+    // must not silence it.
+    for (int s = 0; s < hem::ui::kMixerStrips; ++s) g.setStripSolo(s, false);
     auto edit = g.editBeatPattern();
     for (int lane = 0; lane < hem::midi::kDrumLanes; ++lane) {
         if (lane == keepLane) continue;

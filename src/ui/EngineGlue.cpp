@@ -1,5 +1,8 @@
 #include "ui/EngineGlue.hpp"
 
+#include "core/DbHelpers.hpp"
+
+#include <algorithm>
 #include <memory>
 
 namespace hem::ui {
@@ -24,13 +27,24 @@ void EngineGlue::setBeatPattern(const hem::midi::BeatPattern& p) {
     publishBeatPattern();
 }
 
+EngineGlue::StripParams EngineGlue::strip(int s) const noexcept {
+    StripParams p;
+    if (s < 0 || s >= kMixerStrips) return p;
+    const auto& a = strips_[static_cast<std::size_t>(s)];
+    p.gain  = a.gain.load(std::memory_order_relaxed);
+    p.pan   = a.pan.load(std::memory_order_relaxed);
+    p.mute  = a.mute.load(std::memory_order_relaxed);
+    p.solo  = a.solo.load(std::memory_order_relaxed);
+    p.phase = a.phase.load(std::memory_order_relaxed);
+    return p;
+}
+
 EngineGlue::AudioParams EngineGlue::audioSnapshot() const noexcept {
     AudioParams p;
     p.masterGain       = masterGain_.load(std::memory_order_relaxed);
     p.stereoWidth      = stereoWidth_.load(std::memory_order_relaxed);
-    p.trackFader       = trackFader_.load(std::memory_order_relaxed);
-    p.trackMute        = trackMute_.load(std::memory_order_relaxed);
-    p.trackPhaseInvert = trackPhaseInvert_.load(std::memory_order_relaxed);
+    p.masterPolarity   = masterPolarity_.load(std::memory_order_relaxed);
+    p.monitorGain      = monitorGain_.load(std::memory_order_relaxed);
     p.physTension      = physTension_.load(std::memory_order_relaxed);
     p.physBodyRes      = physBodyRes_.load(std::memory_order_relaxed);
     p.physSubWeight    = physSubWeight_.load(std::memory_order_relaxed);
@@ -39,12 +53,24 @@ EngineGlue::AudioParams EngineGlue::audioSnapshot() const noexcept {
 }
 
 void EngineGlue::pullParams(const ParamBus& bus) noexcept {
-    masterGain_.store(bus.get(ParamId::Track_MasterFader), std::memory_order_relaxed);
+    masterGain_.store(hem::faderGain(bus.get(ParamId::Track_MasterFader)),
+                      std::memory_order_relaxed);
     stereoWidth_.store(bus.get(ParamId::Master_StereoWidth), std::memory_order_relaxed);
-    trackFader_.store(bus.get(ParamId::Mixer_ChannelFader), std::memory_order_relaxed);
-    trackMute_.store(bus.get(ParamId::Track_Mute) >= 0.5f, std::memory_order_relaxed);
-    trackPhaseInvert_.store(bus.get(ParamId::Track_PhaseInvert) >= 0.5f,
-                            std::memory_order_relaxed);
+    masterPolarity_.store(bus.get(ParamId::Master_Polarity) >= 0.5f, std::memory_order_relaxed);
+    monitorGain_.store(hem::faderGain(bus.get(ParamId::Master_MonitorLevel)),
+                       std::memory_order_relaxed);
+
+    for (int s = 0; s < kMixerStrips; ++s) {
+        auto& a = strips_[static_cast<std::size_t>(s)];
+        const float fader = hem::faderGain(bus.get(mixerParam(s, MixerField::Fader)));
+        const float trim  = hem::dbToLinear(bus.get(mixerParam(s, MixerField::Gain)));
+        a.gain.store(fader * trim, std::memory_order_relaxed);
+        a.pan.store(std::clamp(bus.get(mixerParam(s, MixerField::Pan)), -1.0f, 1.0f),
+                    std::memory_order_relaxed);
+        a.mute.store(bus.get(mixerParam(s, MixerField::Mute))  >= 0.5f, std::memory_order_relaxed);
+        a.solo.store(bus.get(mixerParam(s, MixerField::Solo))  >= 0.5f, std::memory_order_relaxed);
+        a.phase.store(bus.get(mixerParam(s, MixerField::Phase)) >= 0.5f, std::memory_order_relaxed);
+    }
 
     physTension_.store(bus.get(ParamId::Phys_StringTension), std::memory_order_relaxed);
     physBodyRes_.store(bus.get(ParamId::Phys_BodyResonance), std::memory_order_relaxed);
@@ -56,16 +82,30 @@ void EngineGlue::copyProjectStateFrom(const EngineGlue& other) {
     timeline_.assignTracksFrom(other.timeline_);
     setBeatPattern(other.beatPattern_);
 
+    for (int s = 0; s < kMixerStrips; ++s) {
+        const StripParams p = other.strip(s);
+        auto& a = strips_[static_cast<std::size_t>(s)];
+        a.gain.store(p.gain, std::memory_order_relaxed);
+        a.pan.store(p.pan, std::memory_order_relaxed);
+        a.mute.store(p.mute, std::memory_order_relaxed);
+        a.solo.store(p.solo, std::memory_order_relaxed);
+        a.phase.store(p.phase, std::memory_order_relaxed);
+    }
+
     const AudioParams p = other.audioSnapshot();
     masterGain_.store(p.masterGain, std::memory_order_relaxed);
     stereoWidth_.store(p.stereoWidth, std::memory_order_relaxed);
-    trackFader_.store(p.trackFader, std::memory_order_relaxed);
-    trackMute_.store(p.trackMute, std::memory_order_relaxed);
-    trackPhaseInvert_.store(p.trackPhaseInvert, std::memory_order_relaxed);
+    masterPolarity_.store(p.masterPolarity, std::memory_order_relaxed);
+    monitorGain_.store(p.monitorGain, std::memory_order_relaxed);
     physTension_.store(p.physTension, std::memory_order_relaxed);
     physBodyRes_.store(p.physBodyRes, std::memory_order_relaxed);
     physSubWeight_.store(p.physSubWeight, std::memory_order_relaxed);
     physHarmDrive_.store(p.physHarmDrive, std::memory_order_relaxed);
+}
+
+void EngineGlue::setStripSolo(int s, bool on) noexcept {
+    if (s >= 0 && s < kMixerStrips)
+        strips_[static_cast<std::size_t>(s)].solo.store(on, std::memory_order_relaxed);
 }
 
 void EngineGlue::sync(ParamBus& bus) {

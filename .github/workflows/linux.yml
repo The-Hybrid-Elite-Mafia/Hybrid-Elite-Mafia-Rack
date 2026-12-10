@@ -32,6 +32,18 @@ jobs:
           name: linux-snapshots
           path: build/snapshots/*.png
           if-no-files-found: ignore
+      # Independent acceptance harness (tests/riffforge_harness.cpp, supplied
+      # by the owner). Exits 1 while any of its checks fails, so this job
+      # stays red until the app is fixed. Never edit it to make it pass.
+      - name: riffforge_harness
+        run: ./build/riffforge_harness --out harness-out
+      - name: Upload harness report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: harness-out-linux
+          path: harness-out/
+          if-no-files-found: warn
 
   # The same suite again with the compiler watching for data races between
   # the audio and UI threads, and for memory errors.

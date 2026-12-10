@@ -338,7 +338,7 @@ void gate_Record_TakeLandsWhereRecordingStarted() {
     clearPattern(rig.glue);
     rig.io.setInputChannels(2);
     rig.glue.timeline().addTrack("REC");
-    rig.bus.set(ParamId::Track_RecordArm, 1.0f);
+    rig.bus.set(hem::ui::ParamId::Track_RecordArm, 1.0f);
     rig.glue.sync(rig.bus);
 
     std::vector<float> in(512 * 2);
@@ -375,7 +375,7 @@ void gate_Record_TakeLandsWhereRecordingStarted() {
           "frames=" + std::to_string(n) + " start=" + std::to_string(start));
 
     // Play it back from the top: silence until 48000, then the take.
-    rig.bus.set(ParamId::Track_RecordArm, 0.0f);
+    rig.bus.set(hem::ui::ParamId::Track_RecordArm, 0.0f);
     rig.press(ParamId::TransportPlay);
     const auto out = rig.render(48010);
     check(firstSound(out) == 48000 && firstRecorded > 1.0f,

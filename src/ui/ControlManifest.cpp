@@ -1,7 +1,10 @@
 #include "ui/ControlManifest.hpp"
+#include "ui/ParamBus.hpp"
 #include "ui/Theme.hpp"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <deque>
 #include <mutex>
 #include <string>
@@ -96,12 +99,15 @@ void buildArrangeTab(std::vector<ControlDecl>& out) {
         y += 44;
     }
     y += 20;
-    out.push_back({t, "Track.SendA.Reverb",   {inspX,       y, 76, 76}, SpriteKind::KnobRingAmber, Accent::Amber, ParamId::Track_SendA_Reverb});
-    out.push_back({t, "Track.SendB.Delay",    {inspX + 100, y, 76, 76}, SpriteKind::KnobRingAmber, Accent::Amber, ParamId::Track_SendB_Delay});
+    // Sends, mute, solo, phase and arm act on the selected track's strip.
+    const int sel = kSlotSelectedTrack;
+    out.push_back({t, "Track.SendA.Reverb",   {inspX,       y, 76, 76}, SpriteKind::KnobRingAmber, Accent::Amber, mixerParam(0, MixerField::AuxA), sel});
+    out.push_back({t, "Track.SendB.Delay",    {inspX + 100, y, 76, 76}, SpriteKind::KnobRingAmber, Accent::Amber, mixerParam(0, MixerField::AuxB), sel});
     out.push_back({t, "Track.MasterFader",    {inspX + 300, y, 60, 180}, SpriteKind::FaderCapVert, Accent::Cyan, ParamId::Track_MasterFader});
-    out.push_back({t, "Track.Mute",           {inspX + 220, y + 16, 32, 32}, SpriteKind::ButtonMute,  Accent::Amber, ParamId::Track_Mute});
-    out.push_back({t, "Track.Solo",           {inspX + 220, y + 56, 32, 32}, SpriteKind::ButtonSolo,  Accent::Cyan,  ParamId::Track_Solo});
-    out.push_back({t, "Track.Phase",          {inspX + 220, y + 96, 32, 32}, SpriteKind::ButtonPhase, Accent::White, ParamId::Track_PhaseInvert});
+    out.push_back({t, "Track.Mute",           {inspX + 220, y + 16,  32, 32}, SpriteKind::ButtonMute,  Accent::Amber, mixerParam(0, MixerField::Mute),   sel});
+    out.push_back({t, "Track.Solo",           {inspX + 220, y + 56,  32, 32}, SpriteKind::ButtonSolo,  Accent::Cyan,  mixerParam(0, MixerField::Solo),   sel});
+    out.push_back({t, "Track.Phase",          {inspX + 220, y + 96,  32, 32}, SpriteKind::ButtonPhase, Accent::White, mixerParam(0, MixerField::Phase),  sel});
+    out.push_back({t, "Track.RecordArm",      {inspX + 220, y + 136, 32, 32}, SpriteKind::ButtonRec,   Accent::Amber, ParamId::Track_RecordArm});
     out.push_back({t, "Ace.LaunchFromTrack",  {inspX,       y + 230, 380, 60}, SpriteKind::LaunchButton, Accent::Amber, ParamId::AceStep_LaunchFromTrack});
 }
 
@@ -117,7 +123,7 @@ void buildMixerTab(std::vector<ControlDecl>& out) {
     for (int i = 0; i < 5; ++i) {
         out.push_back({t, keepName(std::string("Mixer.Bank.") + banks[i]),
                        {bx, 110, 110, 36}, SpriteKind::ButtonStop, Accent::Cyan,
-                       ParamId::Mixer_BankSelect});
+                       ParamId::Mixer_BankSelect, kSlotNone, static_cast<float>(i)});
         bx += 120;
     }
 
@@ -130,26 +136,32 @@ void buildMixerTab(std::vector<ControlDecl>& out) {
         const int x = baseX + ch * (stripW + stripGap);
         const std::string tag = "Mixer.Ch" + std::to_string(ch + 1) + ".";
 
+        const auto f = [](MixerField field) { return mixerParam(0, field); };
+
         // Gain + Pan knobs
-        out.push_back({t, keepName(tag + "Gain"), {x + 20,  stripY,       56, 56}, SpriteKind::KnobRingCyan,  Accent::Cyan,  ParamId::Mixer_ChannelGain});
-        out.push_back({t, keepName(tag + "Pan"),  {x + 90,  stripY,       56, 56}, SpriteKind::KnobRingAmber, Accent::Amber, ParamId::Mixer_ChannelPan});
+        out.push_back({t, keepName(tag + "Gain"), {x + 20,  stripY,       56, 56}, SpriteKind::KnobRingCyan,  Accent::Cyan,  f(MixerField::Gain), ch});
+        out.push_back({t, keepName(tag + "Pan"),  {x + 90,  stripY,       56, 56}, SpriteKind::KnobRingAmber, Accent::Amber, f(MixerField::Pan),  ch});
 
         // 4-band EQ knobs
-        out.push_back({t, keepName(tag + "EqHf"),  {x + 20,  stripY + 76,  56, 56}, SpriteKind::KnobRingCyan,  Accent::Cyan,  ParamId::Mixer_EqHf});
-        out.push_back({t, keepName(tag + "EqHmf"), {x + 90,  stripY + 76,  56, 56}, SpriteKind::KnobRingAmber, Accent::Amber, ParamId::Mixer_EqHmf});
-        out.push_back({t, keepName(tag + "EqLmf"), {x + 20,  stripY + 152, 56, 56}, SpriteKind::KnobRingGreen, Accent::Green, ParamId::Mixer_EqLmf});
-        out.push_back({t, keepName(tag + "EqLf"),  {x + 90,  stripY + 152, 56, 56}, SpriteKind::KnobRingAmber, Accent::Amber, ParamId::Mixer_EqLf});
+        out.push_back({t, keepName(tag + "EqHf"),  {x + 20,  stripY + 76,  56, 56}, SpriteKind::KnobRingCyan,  Accent::Cyan,  f(MixerField::EqHf),  ch});
+        out.push_back({t, keepName(tag + "EqHmf"), {x + 90,  stripY + 76,  56, 56}, SpriteKind::KnobRingAmber, Accent::Amber, f(MixerField::EqHmf), ch});
+        out.push_back({t, keepName(tag + "EqLmf"), {x + 20,  stripY + 152, 56, 56}, SpriteKind::KnobRingGreen, Accent::Green, f(MixerField::EqLmf), ch});
+        out.push_back({t, keepName(tag + "EqLf"),  {x + 90,  stripY + 152, 56, 56}, SpriteKind::KnobRingAmber, Accent::Amber, f(MixerField::EqLf),  ch});
 
         // Aux sends
-        out.push_back({t, keepName(tag + "AuxSendA"), {x + 20,  stripY + 228, 56, 56}, SpriteKind::KnobRingAmber, Accent::Amber, ParamId::Mixer_AuxSendA});
-        out.push_back({t, keepName(tag + "AuxSendB"), {x + 90,  stripY + 228, 56, 56}, SpriteKind::KnobRingAmber, Accent::Amber, ParamId::Mixer_AuxSendB});
+        out.push_back({t, keepName(tag + "AuxSendA"), {x + 20,  stripY + 228, 56, 56}, SpriteKind::KnobRingAmber, Accent::Amber, f(MixerField::AuxA), ch});
+        out.push_back({t, keepName(tag + "AuxSendB"), {x + 90,  stripY + 228, 56, 56}, SpriteKind::KnobRingAmber, Accent::Amber, f(MixerField::AuxB), ch});
 
         // Mute / Solo
-        out.push_back({t, keepName(tag + "Mute"),  {x + 20, stripY + 304, 60, 32}, SpriteKind::ButtonMute, Accent::Amber, ParamId::Mixer_ChannelMute});
-        out.push_back({t, keepName(tag + "Solo"),  {x + 90, stripY + 304, 60, 32}, SpriteKind::ButtonSolo, Accent::Cyan,  ParamId::Mixer_ChannelSolo});
+        out.push_back({t, keepName(tag + "Mute"),  {x + 20, stripY + 304, 60, 32}, SpriteKind::ButtonMute, Accent::Amber, f(MixerField::Mute), ch});
+        out.push_back({t, keepName(tag + "Solo"),  {x + 90, stripY + 304, 60, 32}, SpriteKind::ButtonSolo, Accent::Cyan,  f(MixerField::Solo), ch});
+
+        // Record arm and phase invert, either side of the fader.
+        out.push_back({t, keepName(tag + "RecArm"), {x + 8,   stripY + 348, 36, 32}, SpriteKind::ButtonRec,   Accent::Amber, f(MixerField::RecArm), ch});
+        out.push_back({t, keepName(tag + "Phase"),  {x + 126, stripY + 348, 36, 32}, SpriteKind::ButtonPhase, Accent::White, f(MixerField::Phase),  ch});
 
         // Vertical long-throw fader
-        out.push_back({t, keepName(tag + "Fader"), {x + 50, stripY + 348, 70, 250}, SpriteKind::FaderCapVert, Accent::Cyan, ParamId::Mixer_ChannelFader});
+        out.push_back({t, keepName(tag + "Fader"), {x + 50, stripY + 348, 70, 250}, SpriteKind::FaderCapVert, Accent::Cyan, f(MixerField::Fader), ch});
     }
 
     // Master strip (right side).
@@ -201,9 +213,9 @@ void buildInstrumentTab(std::vector<ControlDecl>& out) {
 
     // Physical modeling right panel.
     const int rx = 980;
-    out.push_back({t, "Phys.ModePlucked",  {rx,       190, 190, 44}, SpriteKind::ButtonStop, Accent::Cyan,  ParamId::Phys_ModePlucked});
-    out.push_back({t, "Phys.ModeBowed",    {rx + 200, 190, 190, 44}, SpriteKind::ButtonStop, Accent::Amber, ParamId::Phys_ModeBowed});
-    out.push_back({t, "Phys.Mode808",      {rx + 400, 190, 190, 44}, SpriteKind::ButtonStop, Accent::Green, ParamId::Phys_Mode808});
+    out.push_back({t, "Phys.ModePlucked",  {rx,       190, 190, 44}, SpriteKind::ButtonStop, Accent::Cyan,  ParamId::Phys_Mode, kSlotNone, 0.0f});
+    out.push_back({t, "Phys.ModeBowed",    {rx + 200, 190, 190, 44}, SpriteKind::ButtonStop, Accent::Amber, ParamId::Phys_Mode, kSlotNone, 1.0f});
+    out.push_back({t, "Phys.Mode808",      {rx + 400, 190, 190, 44}, SpriteKind::ButtonStop, Accent::Green, ParamId::Phys_Mode, kSlotNone, 2.0f});
 
     const K physRow1[] = {
         {ParamId::Phys_StringTension,   "StringTension", Accent::Cyan,  SpriteKind::KnobRingCyan},
@@ -231,30 +243,31 @@ void buildInstrumentTab(std::vector<ControlDecl>& out) {
     }
     out.push_back({t, "Phys.ExciterType", {rx, 470, 180, 44}, SpriteKind::ToggleUp, Accent::Amber, ParamId::Phys_ExciterType});
 
-    // 49-key keyboard (C1..C5). 28 white keys. Black keys sit in their own
-    // vertical band ABOVE the whites so the manifest click-target rects are
-    // non-overlapping (visual z-stacking happens at render time).
+    // 49-key keyboard (C1..C5): 29 white keys and 20 black keys, each its
+    // own note. Black keys sit in their own vertical band ABOVE the whites
+    // so the manifest click-target rects are non-overlapping (visual
+    // z-stacking happens at render time).
     const int kbYBlack = 720;
     const int kbYWhite = 840;
     const int keyW     = 48;
     const int whiteH   = 160;
     const int blackH   = 118;   // ends exactly at kbYWhite
     int kbX = 220;
-    for (int w = 0; w < 28; ++w) {
+    for (int w = 0; w < 29; ++w) {
         out.push_back({t, keepName("Keyboard.White" + std::to_string(w)),
                        {kbX, kbYWhite, keyW - 2, whiteH},
                        SpriteKind::PianoWhiteKey, Accent::White,
-                       ParamId::Keyboard_Pitch});
+                       keyboardKeyParam(whiteKeyNote(w))});
         kbX += keyW;
     }
-    // A sparse set of black keys above the white strip.
-    const int blackSpots[] = {0, 1, 3, 4, 5, 7, 8, 10, 11, 12, 14, 15, 17, 18, 19, 21, 22, 24, 25, 26};
-    int bkX = 220 + 34;
-    for (int i : blackSpots) {
-        out.push_back({t, keepName("Keyboard.Black" + std::to_string(i)),
-                       {bkX + i * keyW, kbYBlack, 30, blackH},
+    const int bkX = 220 + 34;
+    for (int spot = 0; spot < 28; ++spot) {
+        const int note = blackKeyNote(spot);
+        if (note < 0) continue;
+        out.push_back({t, keepName("Keyboard.Black" + std::to_string(spot)),
+                       {bkX + spot * keyW, kbYBlack, 30, blackH},
                        SpriteKind::PianoBlackKey, Accent::White,
-                       ParamId::Keyboard_Pitch});
+                       keyboardKeyParam(note)});
     }
     out.push_back({t, "Keyboard.OctaveMinus", {80, kbYWhite,       60, 40}, SpriteKind::ButtonStop,   Accent::White, ParamId::Keyboard_OctaveMinus});
     out.push_back({t, "Keyboard.OctavePlus",  {80, kbYWhite + 48,  60, 40}, SpriteKind::ButtonStop,   Accent::White, ParamId::Keyboard_OctavePlus});
@@ -285,17 +298,17 @@ void buildBeatTab(std::vector<ControlDecl>& out) {
                 lane == 1 ? Accent::Cyan  :
                 lane == 2 ? Accent::Amber :
                 lane == 3 ? Accent::Amber : Accent::Green,
-                static_cast<ParamId>(static_cast<int>(ParamId::Beat_Step) + lane * 32 + step)});
+                beatStepParam(lane, step)});
         }
     }
 
     // Row controls (left of grid): Mute/Solo + Volume/Pitch knobs per lane.
     for (int lane = 0; lane < 5; ++lane) {
         const int y = gridY + lane * (padH + padGap + 4);
-        out.push_back({t, keepName("Beat.Row" + std::to_string(lane) + ".Mute"), {60,  y, 36, 32}, SpriteKind::ButtonMute, Accent::Amber, ParamId::Beat_RowMute});
-        out.push_back({t, keepName("Beat.Row" + std::to_string(lane) + ".Solo"), {100, y, 36, 32}, SpriteKind::ButtonSolo, Accent::Cyan,  ParamId::Beat_RowSolo});
-        out.push_back({t, keepName("Beat.Row" + std::to_string(lane) + ".Vol"),  {160, y, 44, 36}, SpriteKind::KnobRingCyan, Accent::Cyan, ParamId::Beat_RowVolume});
-        out.push_back({t, keepName("Beat.Row" + std::to_string(lane) + ".Pitch"),{220, y, 44, 36}, SpriteKind::KnobRingAmber, Accent::Amber, ParamId::Beat_RowPitch});
+        out.push_back({t, keepName("Beat.Row" + std::to_string(lane) + ".Mute"), {60,  y, 36, 32}, SpriteKind::ButtonMute, Accent::Amber, beatRowParam(lane, BeatRowField::Mute)});
+        out.push_back({t, keepName("Beat.Row" + std::to_string(lane) + ".Solo"), {100, y, 36, 32}, SpriteKind::ButtonSolo, Accent::Cyan,  beatRowParam(lane, BeatRowField::Solo)});
+        out.push_back({t, keepName("Beat.Row" + std::to_string(lane) + ".Vol"),  {160, y, 44, 36}, SpriteKind::KnobRingCyan, Accent::Cyan, beatRowParam(lane, BeatRowField::Volume)});
+        out.push_back({t, keepName("Beat.Row" + std::to_string(lane) + ".Pitch"),{220, y, 44, 36}, SpriteKind::KnobRingAmber, Accent::Amber, beatRowParam(lane, BeatRowField::Pitch)});
     }
 
     // Right-side global knobs / generator buttons.
@@ -312,9 +325,9 @@ void buildBeatTab(std::vector<ControlDecl>& out) {
 
     // Piano roll bottom-panel tools.
     const int py = 720;
-    out.push_back({t, "Piano.Draw",       {1480, py,     90, 36}, SpriteKind::ButtonStop, Accent::Cyan,  ParamId::Piano_Draw});
-    out.push_back({t, "Piano.Erase",      {1580, py,     90, 36}, SpriteKind::ButtonStop, Accent::White, ParamId::Piano_Erase});
-    out.push_back({t, "Piano.Chord",      {1680, py,     90, 36}, SpriteKind::ButtonStop, Accent::Amber, ParamId::Piano_Chord});
+    out.push_back({t, "Piano.Draw",       {1480, py,     90, 36}, SpriteKind::ButtonStop, Accent::Cyan,  ParamId::Piano_Tool, kSlotNone, 0.0f});
+    out.push_back({t, "Piano.Erase",      {1580, py,     90, 36}, SpriteKind::ButtonStop, Accent::White, ParamId::Piano_Tool, kSlotNone, 1.0f});
+    out.push_back({t, "Piano.Chord",      {1680, py,     90, 36}, SpriteKind::ButtonStop, Accent::Amber, ParamId::Piano_Tool, kSlotNone, 2.0f});
     out.push_back({t, "Piano.Velocity",   {1780, py,     100,36}, SpriteKind::ButtonStop, Accent::Cyan,  ParamId::Piano_Velocity});
     out.push_back({t, "Piano.Strum",      {1780, py+46,  120,24}, SpriteKind::SliderTrackH, Accent::Amber, ParamId::Piano_Strum});
     out.push_back({t, "Piano.Humanize",   {1780, py+76,  120,24}, SpriteKind::SliderTrackH, Accent::Amber, ParamId::Piano_Humanize});
@@ -393,10 +406,10 @@ void buildAceTab(std::vector<ControlDecl>& out) {
     const int sx = 1080;
     out.push_back({t, "Ace.StemBank.Select1to7",
                    {sx,       130, 190, 44}, SpriteKind::ButtonStop, Accent::Cyan,
-                   ParamId::Ace_StemBankSelect});
+                   ParamId::Ace_StemBankSelect, kSlotNone, 0.0f});
     out.push_back({t, "Ace.StemBank.Select8to13",
                    {sx + 210, 130, 190, 44}, SpriteKind::ButtonStop, Accent::White,
-                   ParamId::Ace_StemBankSelect});
+                   ParamId::Ace_StemBankSelect, kSlotNone, 1.0f});
 
     // Bank 1: stems 1..7
     for (int i = 0; i < 7; ++i) {
@@ -424,7 +437,72 @@ void buildAceTab(std::vector<ControlDecl>& out) {
                    ParamId::Ace_ImportAllStems});
 }
 
+bool isKnobSprite(SpriteKind k) noexcept {
+    return k == SpriteKind::KnobCap      || k == SpriteKind::KnobRingCyan ||
+           k == SpriteKind::KnobRingAmber || k == SpriteKind::KnobRingGreen;
+}
+
 } // namespace
+
+int whiteKeyNote(int whiteIndex) noexcept {
+    static constexpr int kOffsets[7] = {0, 2, 4, 5, 7, 9, 11};
+    return kKeyboardLowNote + (whiteIndex / 7) * 12 + kOffsets[whiteIndex % 7];
+}
+
+int blackKeyNote(int spot) noexcept {
+    // The gap after C, D, F, G, A holds a black key; after E and B none.
+    static constexpr int kOffsets[7] = {1, 3, -1, 6, 8, 10, -1};
+    const int off = kOffsets[spot % 7];
+    return off < 0 ? -1 : kKeyboardLowNote + (spot / 7) * 12 + off;
+}
+
+ParamId resolveParam(const ControlDecl& c, const ParamBus& bus) noexcept {
+    if (c.slot == kSlotNone || !isMixerParam(c.param)) return c.param;
+    const MixerField field = mixerFieldOf(c.param);
+    int strip = 0;
+    if (c.slot == kSlotSelectedTrack) {
+        strip = std::clamp(
+            static_cast<int>(std::lround(bus.get(ParamId::Session_SelectedTrack))),
+            0, kMixerChannels - 1);
+    } else {
+        const int bank = std::clamp(
+            static_cast<int>(std::lround(bus.get(ParamId::Mixer_BankSelect))),
+            0, kMixerBanks - 1);
+        strip = bank * kMixerVisibleStrips + c.slot;
+        if (strip >= kMixerStrips) return ParamId::None;
+    }
+    return mixerParam(strip, field);
+}
+
+ControlKind controlKind(const ControlDecl& c) noexcept {
+    const ParamSpec spec = paramSpec(c.param);
+    if (!spec.known) return ControlKind::None;
+    switch (spec.type) {
+        case ParamType::Trigger: return ControlKind::Momentary;
+        case ParamType::Toggle:  return ControlKind::Toggle;
+        case ParamType::Radio:   return ControlKind::Radio;
+        case ParamType::Gate:    return ControlKind::Gate;
+        case ParamType::Continuous:
+        case ParamType::Stepped:
+            if (isKnobSprite(c.sprite))                  return ControlKind::Knob;
+            if (c.sprite == SpriteKind::FaderCapVert)    return ControlKind::FaderVert;
+            if (c.sprite == SpriteKind::SliderTrackH ||
+                c.sprite == SpriteKind::SliderCapHoriz)  return ControlKind::SliderHoriz;
+            // A stepped value on a button steps through its values.
+            return spec.type == ParamType::Stepped ? ControlKind::Cycle
+                                                   : ControlKind::None;
+    }
+    return ControlKind::None;
+}
+
+int controlTravelPx(const ControlDecl& c) noexcept {
+    switch (controlKind(c)) {
+        case ControlKind::Knob:        return kKnobTravelPx;
+        case ControlKind::FaderVert:   return std::max(1, c.rect.h - kFaderCapLength);
+        case ControlKind::SliderHoriz: return std::max(1, c.rect.w - kSliderCapLength);
+        default:                       return 0;
+    }
+}
 
 const ControlDecl* controlManifest(std::size_t& countOut) noexcept {
     static std::vector<ControlDecl> table;

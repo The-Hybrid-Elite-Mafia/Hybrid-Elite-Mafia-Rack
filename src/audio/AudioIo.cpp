@@ -1,4 +1,5 @@
 #include "audio/AudioIo.hpp"
+#include "core/DbHelpers.hpp"
 #include "daw/Timeline.hpp"
 #include "midi/PatternForge.hpp"
 #include "ui/ControlManifest.hpp"
@@ -45,6 +46,40 @@ std::int64_t stepSampleAt(std::int64_t step, double stepSamples) noexcept {
 }
 
 } // namespace
+
+int AudioIo::buildTrackMix(const hem::TimelineSnapshot& snap) noexcept {
+    const int n = std::min(static_cast<int>(snap.tracks.size()), kMixTracks);
+
+    // A strip solo, or a track's own solo, silences everything else that
+    // is not soloed: other tracks and the beat bus.
+    bool anySolo = snap.anySolo ||
+                   glue_.strip(hem::ui::kMixerStripBeatBus).solo;
+    for (int i = 0; i < n && i < hem::ui::kMixerChannels && !anySolo; ++i)
+        anySolo = glue_.strip(i).solo;
+
+    for (int i = 0; i < n; ++i) {
+        const auto& tr = snap.tracks[static_cast<std::size_t>(i)];
+        const hem::ui::EngineGlue::StripParams st =
+            (i < hem::ui::kMixerChannels) ? glue_.strip(i)
+                                          : hem::ui::EngineGlue::StripParams{};
+        const bool soloed = tr.solo || st.solo;
+        const bool silent = tr.mute || st.mute || (anySolo && !soloed);
+        const float g = silent ? 0.0f : tr.gain * st.gain * (st.phase ? -1.0f : 1.0f);
+        float l = 0.0f, r = 0.0f;
+        hem::panGains(std::clamp(tr.pan + st.pan, -1.0f, 1.0f), g, l, r);
+
+        const auto k = static_cast<std::size_t>(i);
+        hem::TrackMix& m = trackMix_[k];
+        m.l0 = havePrev_[k] ? prevL_[k] : l;
+        m.r0 = havePrev_[k] ? prevR_[k] : r;
+        m.l1 = l;
+        m.r1 = r;
+        prevL_[k] = l;
+        prevR_[k] = r;
+        havePrev_[k] = true;
+    }
+    return n;
+}
 
 void AudioIo::stopVoices() noexcept {
     glue_.sub808().stop();
@@ -95,8 +130,7 @@ void AudioIo::renderChunk(const float* inInterleaved, float* outInterleaved,
 
     if (mode_ == Mode::Live) {
         const bool recording = (state == hem::Transport::State::Recording);
-        capture_.setArmed(recording &&
-                          bus_.get(hem::ui::ParamId::Track_RecordArm) >= 0.5f);
+        capture_.setArmed(recording && bus_.firstArmedTrack() >= 0);
         if (inInterleaved)
             capture_.pushInput(inInterleaved, n, inputChannels_, renderPos_);
     }
@@ -121,11 +155,38 @@ void AudioIo::renderChunk(const float* inInterleaved, float* outInterleaved,
         bus_.get(hem::ui::ParamId::TransportMetronome) >= 0.5f;
 
     float* const tlBuf = tlScratch_.data();
+    bool beatSoloedOut = false;
     {
         const auto tlPin = glue_.timeline().acquireSnapshot();
-        hem::Timeline::renderBlockFrom(*tlPin, renderPos_,
-                                       static_cast<int>(n), tlBuf);
+        const int mixed = buildTrackMix(*tlPin);
+        hem::Timeline::renderBlockFrom(*tlPin, renderPos_, static_cast<int>(n),
+                                       tlBuf, trackMix_.data(), mixed);
+        bool anySolo = tlPin->anySolo;
+        for (int i = 0; i < hem::ui::kMixerChannels && !anySolo; ++i)
+            anySolo = glue_.strip(i).solo;
+        beatSoloedOut = anySolo && !glue_.strip(hem::ui::kMixerStripBeatBus).solo;
     }
+
+    // Beat bus strip (mono instruments, equal-power pan) and master: ramp
+    // from last chunk's values to this chunk's.
+    const auto beat = glue_.strip(hem::ui::kMixerStripBeatBus);
+    const float beatG = (beat.mute || beatSoloedOut) ? 0.0f
+                      : beat.gain * (beat.phase ? -1.0f : 1.0f);
+    float beatL = 0.0f, beatR = 0.0f;
+    hem::panGains(beat.pan, beatG, beatL, beatR);
+    // Centre = unity per side for the mono beat, as before panning existed.
+    beatL *= 1.41421356f;
+    beatR *= 1.41421356f;
+    float master = snap.masterGain * (snap.masterPolarity ? -1.0f : 1.0f);
+    if (mode_ == Mode::Live) master *= snap.monitorGain;
+    if (!haveBusPrev_) {
+        prevBeatL_ = beatL; prevBeatR_ = beatR; prevMaster_ = master;
+        haveBusPrev_ = true;
+    }
+    const float invN = 1.0f / static_cast<float>(n);
+    const float dBeatL  = (beatL  - prevBeatL_)  * invN;
+    const float dBeatR  = (beatR  - prevBeatR_)  * invN;
+    const float dMaster = (master - prevMaster_) * invN;
 
     const auto& r808    = bp.row(hem::midi::DrumLane::Deep808Sub);
     const auto& rBanjo  = bp.row(hem::midi::DrumLane::BanjoRoll);
@@ -181,15 +242,16 @@ void AudioIo::renderChunk(const float* inInterleaved, float* outInterleaved,
             --clickRemain_;
         }
 
-        if (snap.trackMute)        mono = 0.0f;
-        if (snap.trackPhaseInvert) mono = -mono;
+        const float fi = static_cast<float>(i);
+        const float bL = (beatL  == prevBeatL_)  ? beatL  : prevBeatL_  + dBeatL  * fi;
+        const float bR = (beatR  == prevBeatR_)  ? beatR  : prevBeatR_  + dBeatR  * fi;
+        const float mg = (master == prevMaster_) ? master : prevMaster_ + dMaster * fi;
 
-        float l = mono * snap.trackFader * snap.masterGain
-                + tlBuf[2 * i    ] * snap.masterGain
-                + click * snap.masterGain;
-        float r = mono * snap.trackFader * snap.masterGain
-                + tlBuf[2 * i + 1] * snap.masterGain
-                + click * snap.masterGain;
+        // The metronome is a monitoring aid: it bypasses mixer and master
+        // polarity but follows the monitor level.
+        const float clickOut = click * (mode_ == Mode::Live ? snap.monitorGain : 1.0f);
+        float l = (mono * bL + tlBuf[2 * i    ]) * mg + clickOut;
+        float r = (mono * bR + tlBuf[2 * i + 1]) * mg + clickOut;
 
         const float mid  = 0.5f * (l + r);
         const float side = 0.5f * (l - r) * snap.stereoWidth;
@@ -202,6 +264,10 @@ void AudioIo::renderChunk(const float* inInterleaved, float* outInterleaved,
         outInterleaved[2 * i    ] = l;
         outInterleaved[2 * i + 1] = r;
     }
+
+    prevBeatL_  = beatL;
+    prevBeatR_  = beatR;
+    prevMaster_ = master;
 
     renderPos_ += static_cast<std::int64_t>(n);
     if (rolling) {

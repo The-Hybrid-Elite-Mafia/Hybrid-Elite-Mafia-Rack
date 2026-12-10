@@ -72,18 +72,6 @@ std::string spriteFileFor(SpriteKind k, Accent a, bool active) noexcept {
     return "";
 }
 
-bool isKnobKind(SpriteKind k) noexcept {
-    return k == SpriteKind::KnobCap        ||
-           k == SpriteKind::KnobRingCyan   ||
-           k == SpriteKind::KnobRingAmber  ||
-           k == SpriteKind::KnobRingGreen;
-}
-
-bool isFaderKind(SpriteKind k) noexcept {
-    return k == SpriteKind::FaderCapVert ||
-           k == SpriteKind::SliderTrackH;
-}
-
 } // namespace
 
 Renderer::Renderer(std::string faceplatesRoot) : root_(std::move(faceplatesRoot)) {}
@@ -232,26 +220,60 @@ void Renderer::paintTab(Tab tab, const ParamBus& bus, PixelBuffer& dst) const {
         const auto& c = m[i];
         if (c.tab != tab) continue;
 
-        const float value = bus.get(c.param);
-        const bool active = value >= 0.5f;
+        // The parameter this control shows right now (bank / selected
+        // track applied) and where it sits in its range.
+        const ControlKind kind  = controlKind(c);
+        const ParamId     param = resolveParam(c, bus);
+        const ParamSpec   spec  = paramSpec(param);
+        const float       raw   = bus.get(param);
+        const float       pos   = spec.known ? toNormalized(spec, raw) : 0.0f;
 
-        const std::string file = spriteFileFor(c.sprite, c.accent, active);
-        const Image& img = sprite(file);
-        if (img.valid()) {
-            drawSprite(dst, img, c.rect);
-        } else {
-            // Missing asset -> fall back to a filled rect in the accent color.
-            Rgba8 tint = themeAccent(c.accent);
-            tint.a = 0x40;
-            dst.fillRect(c.rect.x, c.rect.y, c.rect.w, c.rect.h, tint);
-            dst.strokeRect(c.rect.x, c.rect.y, c.rect.w, c.rect.h,
-                           themeAccent(c.accent));
+        bool active = false;
+        switch (kind) {
+            case ControlKind::Toggle:
+            case ControlKind::Gate:
+            case ControlKind::Momentary: active = raw >= 0.5f; break;
+            case ControlKind::Radio:     active = std::fabs(raw - c.value) < 0.5f; break;
+            default: break;
         }
 
-        if (isKnobKind(c.sprite)) {
-            overlayKnobIndicator(dst, c.rect, value, themeAccent(c.accent));
-        } else if (isFaderKind(c.sprite)) {
-            overlayFaderIndicator(dst, c.rect, value, themeAccent(c.accent));
+        const Rgba8 accent = themeAccent(c.accent);
+        const auto stamp = [&](const std::string& file, const Rect& r) {
+            const Image& img = sprite(file);
+            if (img.valid()) {
+                drawSprite(dst, img, r);
+            } else {
+                // Missing asset -> fall back to a filled rect in the accent color.
+                Rgba8 tint = accent;
+                tint.a = 0x40;
+                dst.fillRect(r.x, r.y, r.w, r.h, tint);
+                dst.strokeRect(r.x, r.y, r.w, r.h, accent);
+            }
+        };
+
+        if (kind == ControlKind::FaderVert) {
+            // Track over the whole rect, cap at the value: top = maximum.
+            const int travel = controlTravelPx(c);
+            const int capY = c.rect.y + static_cast<int>(
+                std::lround((1.0f - pos) * static_cast<float>(travel)));
+            stamp("fader_track_vertical.png", c.rect);
+            stamp("fader_cap_vertical.png",
+                  Rect{c.rect.x, capY, c.rect.w, kFaderCapLength});
+            overlayFaderIndicator(dst, Rect{c.rect.x, capY, c.rect.w, kFaderCapLength},
+                                  0.5f, accent);
+        } else if (kind == ControlKind::SliderHoriz) {
+            const int travel = controlTravelPx(c);
+            const int capX = c.rect.x + static_cast<int>(
+                std::lround(pos * static_cast<float>(travel)));
+            stamp("slider_track_horizontal.png", c.rect);
+            stamp("slider_cap_horizontal.png",
+                  Rect{capX, c.rect.y, kSliderCapLength, c.rect.h});
+            overlayFaderIndicator(dst, Rect{capX, c.rect.y, kSliderCapLength, c.rect.h},
+                                  0.5f, accent);
+        } else {
+            stamp(spriteFileFor(c.sprite, c.accent, active), c.rect);
+            if (kind == ControlKind::Knob)
+                overlayKnobIndicator(dst, c.rect, pos, accent);
         }
     }
 }

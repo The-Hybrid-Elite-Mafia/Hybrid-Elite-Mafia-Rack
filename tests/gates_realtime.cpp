@@ -6,6 +6,7 @@
 
 #include "audio/AudioIo.hpp"
 #include "audio/CaptureBuffer.hpp"
+#include "core/DbHelpers.hpp"
 #include "core/SnapshotCell.hpp"
 #include "daw/Timeline.hpp"
 #include "daw/Transport.hpp"
@@ -228,7 +229,7 @@ void gate_AudioThread_NoHeap() {
         tl.addClipToTrack(tl.addTrack("B"), src, placeAt(4800, 100LL * kSr, true));
 
         bus.set(ParamId::TransportMetronome, 1.0f);
-        bus.set(ParamId::Track_RecordArm, 1.0f);
+        bus.set(hem::ui::ParamId::Track_RecordArm, 1.0f);
         bus.fire(ParamId::TransportRecord);
         glue.sync(bus);
 
@@ -274,7 +275,7 @@ void gate_AudioThread_NoHeap() {
         const auto src = sineSource(kSr, 330.0, 0.3f);
         tl.addClipToTrack(tl.addTrack("A"), src, placeAt(0, 100LL * kSr, true));
 
-        bus.set(ParamId::Track_RecordArm, 1.0f);
+        bus.set(hem::ui::ParamId::Track_RecordArm, 1.0f);
         bus.fire(ParamId::TransportRecord);
         glue.sync(bus);
 
@@ -550,7 +551,8 @@ void gate_Bounce_IsolatedFromLiveEngine() {
     const int n = hem::project::bounceTimelineStemsToDir(glue, bus, dir, 1.0);
     const auto s1 = hem::project::readWav(dir + "/01_Gtr.wav");
     const auto s2 = hem::project::readWav(dir + "/02_Fiddle_Muted.wav");
-    const float k = static_cast<float>(std::cos(kPi / 4.0)) * bus.get(ParamId::Track_MasterFader);
+    const float k = static_cast<float>(std::cos(kPi / 4.0)) *
+                    hem::faderGain(bus.get(ParamId::Track_MasterFader));
     auto maxErr = [&](const hem::project::WavBuffer& got, const hem::SourceBuffer& want) {
         if (got.numChannels != 2 || got.numFrames() != want.frames()) return 1.0e9f;
         float e = 0.0f;
@@ -704,7 +706,7 @@ CallbackRun runWithCallbackSizes(const std::vector<std::size_t>& sizes, std::siz
     hem::ui::EngineGlue glue(kSr);
     auto& tl = glue.timeline();
     tl.addClipToTrack(tl.addTrack("A"), sineSource(kSr, 220.0, 0.4f), placeAt(1000, kSr));
-    bus.set(ParamId::Track_RecordArm, 1.0f);
+    bus.set(hem::ui::ParamId::Track_RecordArm, 1.0f);
     bus.fire(ParamId::TransportRecord);
     glue.sync(bus);
 

@@ -92,6 +92,8 @@ add_library(hem_core STATIC
     src/project/ProjectCommands.cpp
 
     src/ui/ControlManifest.cpp
+    src/ui/ControlInput.cpp
+    src/ui/ParamSpec.cpp
     src/ui/ParamBus.cpp
     src/ui/PixelBuffer.cpp
     src/ui/HitTest.cpp
@@ -206,7 +208,7 @@ if(HEM_BUILD_TESTS)
     enable_testing()
     add_executable(forge_verification
         tests/forge_verification.cpp
-        tests/gates_realtime.cpp tests/gates_transport.cpp
+        tests/gates_realtime.cpp tests/gates_transport.cpp tests/gates_controls.cpp
         tests/AllocProbe.cpp)
     target_link_libraries(forge_verification PRIVATE hem_core)
     target_include_directories(forge_verification PRIVATE
@@ -224,6 +226,14 @@ if(HEM_BUILD_TESTS)
     set_tests_properties(forge_verification PROPERTIES
         TIMEOUT 300
         FAIL_REGULAR_EXPRESSION "\\[FAIL\\]")
+
+    # Control & engine harness: sweeps every control through the real engine,
+    # presses the real bounce buttons, checks the audio-thread rules.
+    # Writes harness-out/report.txt + controls.tsv. Exit 1 on any FAIL.
+    add_executable(riffforge_harness tests/riffforge_harness.cpp)
+    target_link_libraries(riffforge_harness PRIVATE hem_core)
+    target_include_directories(riffforge_harness PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR})
 endif()
 
 message(STATUS "HEM RiffForge Studio: core library configured "

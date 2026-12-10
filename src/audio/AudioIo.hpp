@@ -4,6 +4,9 @@
 #include "ui/EngineGlue.hpp"
 #include "ui/ParamBus.hpp"
 
+#include "daw/Timeline.hpp"
+
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -63,6 +66,9 @@ private:
     void renderChunk(const float* inInterleaved, float* outInterleaved,
                      std::size_t n) noexcept;   // n <= block_
     void resyncBeatClock(double stepSamples) noexcept;
+    // Work out this chunk's per-track gains from the snapshot and the
+    // mixer strips; returns how many tracks it filled.
+    int  buildTrackMix(const hem::TimelineSnapshot& snap) noexcept;
     void stopVoices() noexcept;
 
     double                 sr_;
@@ -74,6 +80,17 @@ private:
 
     // Timeline mix for the current block; sized once in the constructor.
     std::vector<float>     tlScratch_;
+
+    // Mixer gains: the value reached at the end of the previous chunk, so
+    // each chunk ramps from there to the new target (no zipper noise).
+    static constexpr int   kMixTracks = hem::Timeline::kMaxTracks;
+    std::array<hem::TrackMix, kMixTracks> trackMix_{};
+    std::array<float, kMixTracks>         prevL_{};
+    std::array<float, kMixTracks>         prevR_{};
+    std::array<bool,  kMixTracks>         havePrev_{};
+    float                  prevBeatL_ = 0.0f, prevBeatR_ = 0.0f;
+    float                  prevMaster_ = 0.0f;
+    bool                   haveBusPrev_ = false;
 
     // Song position of the next frame to render. Follows the transport
     // playhead while rolling; runs on past it for the short fade-out

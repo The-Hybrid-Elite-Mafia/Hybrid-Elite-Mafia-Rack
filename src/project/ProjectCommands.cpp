@@ -93,6 +93,7 @@ void restoreClipsIntoGlue(const HemProject& p, hem::ui::EngineGlue& glue,
     hem::Timeline fresh(glue.timeline().sampleRate());
     for (std::size_t i = 0; i < p.tracks.size(); ++i) {
         const int idx = fresh.addTrack(p.tracks[i].name);
+        if (idx < 0) break;   // more tracks than a timeline holds
         fresh.track(idx).setGain(std::pow(10.0f, p.tracks[i].volumeDb / 20.0f));
         fresh.track(idx).setPan (p.tracks[i].pan);
         fresh.track(idx).setMute(p.tracks[i].muted);
@@ -201,6 +202,7 @@ std::string dispatchFileCommands(hem::ui::EngineGlue& glue,
             if (!de.is_regular_file()) continue;
             if (de.path().extension() != ".wav") continue;
             const int idx = tl.addTrack(de.path().stem().string());
+            if (idx < 0) break;
             if (tl.importWav(idx, de.path().string(), 0)) ++imported;
         }
         return "[FILE] Imported " + std::to_string(imported) +

@@ -3,6 +3,7 @@
 #include "core/SnapshotCell.hpp"
 #include "daw/Clip.hpp"
 
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -80,6 +81,23 @@ struct TimelineSnapshot {
     std::vector<TrackSnap> tracks;
 };
 
+// Per-track output gains for one block, worked out by the mixer: left and
+// right linear gains at the first and last frame; the render ramps
+// linearly between them so fader, pan, mute and solo moves never click.
+// Track mute/solo/gain/pan from the snapshot must already be folded in.
+struct TrackMix {
+    float l0 = 0.0f, r0 = 0.0f;
+    float l1 = 0.0f, r1 = 0.0f;
+};
+
+// Equal-power pan law used for every track: pan -1 (L) .. +1 (R).
+inline void panGains(float pan, float gain, float& l, float& r) noexcept {
+    const float p   = pan < -1.0f ? -1.0f : (pan > 1.0f ? 1.0f : pan);
+    const float ang = (p + 1.0f) * 0.25f * 3.14159265358979f;
+    l = std::cos(ang) * gain;
+    r = std::sin(ang) * gain;
+}
+
 // Multi-track audio timeline with a fixed project sample rate.
 //
 // Threading: the editing thread (UI) owns tracks_ and is the only thread
@@ -102,7 +120,11 @@ public:
     Track&       track(int idx)       { return tracks_[static_cast<std::size_t>(idx)]; }
     const Track& track(int idx) const { return tracks_[static_cast<std::size_t>(idx)]; }
 
-    // Allocate a new track; returns its index.
+    // Most tracks a project can hold (the mixer has a gain ramp for each).
+    static constexpr int kMaxTracks = 256;
+
+    // Allocate a new track; returns its index, or -1 if the timeline
+    // already holds kMaxTracks tracks.
     int addTrack(std::string name = "Track");
 
     // Import a WAV file onto `trackIdx` starting at `startSample` on the
@@ -137,6 +159,13 @@ public:
     static void renderBlockFrom(const TimelineSnapshot& s,
                                 std::int64_t tlStart, int numFrames,
                                 float* outStereo) noexcept;
+
+    // Same, with the mixer's per-track gains: track i uses mix[i]
+    // (mixCount must cover every track in `s`).
+    static void renderBlockFrom(const TimelineSnapshot& s,
+                                std::int64_t tlStart, int numFrames,
+                                float* outStereo,
+                                const TrackMix* mix, int mixCount) noexcept;
 
     // True if any track in tracks_ is solo-ed (editing thread only).
     bool anyTrackSoloed() const noexcept;

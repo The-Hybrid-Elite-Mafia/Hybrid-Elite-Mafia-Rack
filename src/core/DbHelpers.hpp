@@ -22,6 +22,17 @@ inline float dbToLinear(float db) noexcept {
     return std::pow(10.0f, db * 0.05f);
 }
 
+// Fader taper: knob/fader position 0..1 -> linear gain. Position 0.75 is
+// exactly unity (0 dB), the top (1.0) is +5 dB, the bottom is silence;
+// gain = (pos / 0.75)^2, i.e. 40*log10(pos / 0.75) dB.
+inline constexpr float kFaderUnityPos = 0.75f;
+
+inline float faderGain(float pos) noexcept {
+    if (!(pos > 0.0f)) return 0.0f;
+    const float r = std::min(pos, 1.0f) / kFaderUnityPos;
+    return r * r;
+}
+
 // Clamp any DSP sample to a safe range to catch runaway NaN/Inf on the
 // audio thread without allocating. Returns true if value was fixed.
 inline bool sanitizeSample(float& s) noexcept {

@@ -43,3 +43,17 @@ jobs:
           name: HybridEliteMafia_RiffForgeStudio-win-x64
           path: dist/HybridEliteMafia-RiffForgeStudio/
           if-no-files-found: error
+      # Independent acceptance harness (tests/riffforge_harness.cpp, supplied
+      # by the owner). Runs after the build upload so the build is still
+      # downloadable; exits 1 while any of its checks fails, so this job
+      # stays red until the app is fixed. Never edit it to make it pass.
+      - name: riffforge_harness
+        shell: pwsh
+        run: .\build\riffforge_harness.exe --out harness-out
+      - name: Upload harness report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: harness-out-windows
+          path: harness-out/
+          if-no-files-found: warn

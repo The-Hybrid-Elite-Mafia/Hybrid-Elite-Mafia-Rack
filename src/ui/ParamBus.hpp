@@ -13,7 +13,9 @@ namespace hem::ui {
 // UI thread writes; audio thread reads. No locks on the audio path.
 //
 // Each ParamId maps to one std::atomic<float>; triggers (buttons) use
-// 0.0f -> 1.0f edge semantics with helper fire()/consume().
+// 0.0f -> 1.0f edge semantics with helper fire()/consume(). Values are in
+// the parameter's own units (see paramSpec()): BPM, dB, seconds, 0..1.
+// ParamId::None reads as 0 and ignores writes.
 class ParamBus {
 public:
     ParamBus() noexcept;
@@ -27,14 +29,19 @@ public:
     void   fire(ParamId p) noexcept;
     bool   consume(ParamId p) noexcept;
 
-    // Bulk reset to a set of defaults (center knobs, bypass buttons, etc.).
+    // Put every parameter back to the default its ParamSpec declares.
     void   resetToDefaults() noexcept;
 
     // Number of slots -- defined so callers can iterate without knowing
     // ParamId's actual enum size.
-    static constexpr std::size_t kNumSlots = 1024;
+    static constexpr std::size_t kNumSlots = 2048;
+
+    // First record-armed timeline track (mixer strip), or -1 if none.
+    int    firstArmedTrack() const noexcept;
 
 private:
+    // Aliases (Track_RecordArm) -> the parameter that actually holds the value.
+    ParamId target(ParamId p) const noexcept;
     static std::size_t index(ParamId p) noexcept;
     std::atomic<float> values_[kNumSlots];
 };

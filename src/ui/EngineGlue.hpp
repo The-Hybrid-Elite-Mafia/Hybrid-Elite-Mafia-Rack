@@ -10,6 +10,7 @@
 #include "dsp/PhysicalModels.hpp"
 #include "ai/AceStepTags.hpp"
 
+#include <array>
 #include <atomic>
 #include <string>
 
@@ -81,13 +82,26 @@ public:
     // Audio thread: pin the published beat pattern for one block.
     BeatPin beatSnapshot() const noexcept { return beatCell_.pin(); }
 
-    // Per-block parameters for the audio thread.
+    // One mixer strip, ready to apply: `gain` is linear and already
+    // includes the fader taper and the input trim.
+    struct StripParams {
+        float gain  = 1.0f;
+        float pan   = 0.0f;
+        bool  mute  = false;
+        bool  solo  = false;
+        bool  phase = false;
+    };
+    // Audio thread: strip 0..kMixerStrips-1 (see ControlManifest.hpp).
+    StripParams strip(int s) const noexcept;
+    // Offline renders: override one strip's solo after pullParams().
+    void setStripSolo(int s, bool on) noexcept;
+
+    // Per-block parameters for the audio thread. Gains are linear.
     struct AudioParams {
-        float masterGain       = 0.75f;
+        float masterGain       = 1.0f;
         float stereoWidth      = 1.0f;
-        float trackFader       = 0.75f;
-        bool  trackMute        = false;
-        bool  trackPhaseInvert = false;
+        bool  masterPolarity   = false;
+        float monitorGain      = 1.0f;   // live output only, never bounced
         float physTension      = 0.5f;
         float physBodyRes      = 0.5f;
         float physSubWeight    = 0.7f;
@@ -109,11 +123,19 @@ private:
     hem::ai::TagSet              aceTags_;
     hem::Timeline                timeline_;
 
-    std::atomic<float> masterGain_{0.75f};
+    struct StripAtomics {
+        std::atomic<float> gain{1.0f};
+        std::atomic<float> pan{0.0f};
+        std::atomic<bool>  mute{false};
+        std::atomic<bool>  solo{false};
+        std::atomic<bool>  phase{false};
+    };
+    std::array<StripAtomics, kMixerStrips> strips_{};
+
+    std::atomic<float> masterGain_{1.0f};
     std::atomic<float> stereoWidth_{1.0f};
-    std::atomic<float> trackFader_{0.75f};
-    std::atomic<bool>  trackMute_{false};
-    std::atomic<bool>  trackPhaseInvert_{false};
+    std::atomic<bool>  masterPolarity_{false};
+    std::atomic<float> monitorGain_{1.0f};
     std::atomic<float> physTension_{0.5f};
     std::atomic<float> physBodyRes_{0.5f};
     std::atomic<float> physSubWeight_{0.7f};
